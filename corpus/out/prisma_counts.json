@@ -1,0 +1,23 @@
+{
+  "raw_records": 8605,
+  "raw_per_source": {
+    "openalex": 2468,
+    "semanticscholar": 1988,
+    "arxiv": 201,
+    "europepmc": 3948
+  },
+  "unique_works": 5498,
+  "duplicates_removed": 3107,
+  "unique_core": 1222,
+  "unique_transfer": 4276,
+  "found_by_multiple_sources": 1731,
+  "with_doi": 5289,
+  "with_oa_pdf": 4071,
+  "with_abstract": 4929,
+  "source_overlap_histogram": {
+    "3": 336,
+    "2": 1367,
+    "1": 3767,
+    "4": 28
+  }
+}

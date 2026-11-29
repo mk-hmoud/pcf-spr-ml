@@ -1,0 +1,161 @@
+scope=core: 967 rows, 0 already done, 967 to screen in batches of 8
+  [8/967] screened (gemini-3.5-flash-lite)
+  batch @8 skipped (all models failed: HTTP Error 404: Not Found)
+  [24/967] screened (gemini-3.5-flash-lite)
+  [32/967] screened (gemini-3.5-flash-lite)
+  [40/967] screened (gemini-3.5-flash-lite)
+  [48/967] screened (gemini-3.5-flash-lite)
+  [56/967] screened (gemini-3.5-flash-lite)
+  [64/967] screened (gemini-3.5-flash-lite)
+  [72/967] screened (gemini-3.5-flash-lite)
+  batch @72 skipped (all models failed: HTTP Error 404: Not Found)
+  [88/967] screened (gemini-3.5-flash-lite)
+  batch @88 skipped (all models failed: HTTP Error 404: Not Found)
+  batch @96 skipped (all models failed: HTTP Error 404: Not Found)
+  [112/967] screened (gemini-3.5-flash-lite)
+  [120/967] screened (gemini-flash-lite-latest)
+  [128/967] screened (gemini-3.5-flash-lite)
+  batch @128 skipped (all models failed: HTTP Error 404: Not Found)
+  [144/967] screened (gemini-3.5-flash-lite)
+  [152/967] screened (gemini-3.5-flash-lite)
+  [160/967] screened (gemini-3.5-flash-lite)
+  [168/967] screened (gemini-flash-lite-latest)
+  [176/967] screened (gemini-flash-lite-latest)
+  [184/967] screened (gemini-3.5-flash-lite)
+  [192/967] screened (gemini-3.5-flash-lite)
+  [200/967] screened (gemini-3.5-flash-lite)
+  [208/967] screened (gemini-3.5-flash-lite)
+  [216/967] screened (gemini-3.5-flash-lite)
+  [224/967] screened (gemini-3.5-flash-lite)
+  [232/967] screened (gemini-flash-lite-latest)
+  [240/967] screened (gemini-3.5-flash-lite)
+  [248/967] screened (gemini-3.5-flash-lite)
+  [256/967] screened (gemini-flash-lite-latest)
+  batch @256 skipped (all models failed: HTTP Error 404: Not Found)
+  [272/967] screened (gemini-3.5-flash-lite)
+  [280/967] screened (gemini-3.5-flash-lite)
+  [288/967] screened (gemini-3.5-flash-lite)
+  [296/967] screened (gemini-flash-lite-latest)
+  batch @296 skipped (all models failed: HTTP Error 404: Not Found)
+  [312/967] screened (gemini-flash-lite-latest)
+  [320/967] screened (gemini-3.5-flash-lite)
+  [328/967] screened (gemini-3.5-flash-lite)
+  batch @328 skipped (all models failed: HTTP Error 404: Not Found)
+  [344/967] screened (gemini-flash-lite-latest)
+  [352/967] screened (gemini-3.5-flash-lite)
+  [360/967] screened (gemini-flash-lite-latest)
+  [368/967] screened (gemini-3.5-flash-lite)
+  [376/967] screened (gemini-3.5-flash-lite)
+  [384/967] screened (gemini-3.5-flash-lite)
+  [392/967] screened (gemini-flash-lite-latest)
+  [400/967] screened (gemini-3.5-flash-lite)
+  [408/967] screened (gemini-flash-lite-latest)
+  [416/967] screened (gemini-3.5-flash-lite)
+  [424/967] screened (gemini-3.5-flash-lite)
+  [432/967] screened (gemini-3.5-flash-lite)
+  [440/967] screened (gemini-3.5-flash-lite)
+  batch @440 skipped (all models failed: HTTP Error 404: Not Found)
+  [456/967] screened (gemini-3.5-flash-lite)
+  [464/967] screened (gemini-3.5-flash-lite)
+  [472/967] screened (gemini-3.5-flash-lite)
+  [480/967] screened (gemini-3.5-flash-lite)
+  [488/967] screened (gemini-3.5-flash-lite)
+  batch @488 skipped (all models failed: HTTP Error 404: Not Found)
+  [504/967] screened (gemini-flash-lite-latest)
+  [512/967] screened (gemini-flash-lite-latest)
+  [520/967] screened (gemini-3.5-flash-lite)
+  [528/967] screened (gemini-flash-lite-latest)
+  [536/967] screened (gemini-3.5-flash-lite)
+  [544/967] screened (gemini-3.5-flash-lite)
+  [552/967] screened (gemini-3.5-flash-lite)
+  [560/967] screened (gemini-3.5-flash-lite)
+  [568/967] screened (gemini-3.5-flash-lite)
+  [576/967] screened (gemini-3.5-flash-lite)
+  [584/967] screened (gemini-3.5-flash-lite)
+  [592/967] screened (gemini-3.5-flash-lite)
+  [600/967] screened (gemini-3.5-flash-lite)
+  [608/967] screened (gemini-3.5-flash-lite)
+  [616/967] screened (gemini-3.5-flash-lite)
+  [624/967] screened (gemini-3.5-flash-lite)
+  [632/967] screened (gemini-3.5-flash-lite)
+  [640/967] screened (gemini-3.5-flash-lite)
+  [648/967] screened (gemini-3.5-flash-lite)
+  [656/967] screened (gemini-3.5-flash-lite)
+  [664/967] screened (gemini-3.5-flash-lite)
+  [672/967] screened (gemini-3.5-flash-lite)
+  [680/967] screened (gemini-3.5-flash-lite)
+  [688/967] screened (gemini-3.5-flash-lite)
+  [696/967] screened (gemini-3.5-flash-lite)
+  [704/967] screened (gemini-3.5-flash-lite)
+  [712/967] screened (gemini-3.5-flash-lite)
+  [720/967] screened (gemini-3.5-flash-lite)
+  [728/967] screened (gemini-3.5-flash-lite)
+  [736/967] screened (gemini-3.5-flash-lite)
+  [744/967] screened (gemini-3.5-flash-lite)
+  [752/967] screened (gemini-3.5-flash-lite)
+  [760/967] screened (gemini-3.5-flash-lite)
+  [768/967] screened (gemini-3.5-flash-lite)
+  [776/967] screened (gemini-3.5-flash-lite)
+  [784/967] screened (gemini-3.5-flash-lite)
+  [792/967] screened (gemini-3.5-flash-lite)
+  [800/967] screened (gemini-3.5-flash-lite)
+  [808/967] screened (gemini-3.5-flash-lite)
+  [816/967] screened (gemini-3.5-flash-lite)
+  [824/967] screened (gemini-3.5-flash-lite)
+  [832/967] screened (gemini-3.5-flash-lite)
+  [840/967] screened (gemini-3.5-flash-lite)
+  [848/967] screened (gemini-3.5-flash-lite)
+  [856/967] screened (gemini-3.5-flash-lite)
+  [864/967] screened (gemini-3.5-flash-lite)
+  [872/967] screened (gemini-3.5-flash-lite)
+  [880/967] screened (gemini-3.5-flash-lite)
+  [888/967] screened (gemini-3.5-flash-lite)
+  [896/967] screened (gemini-3.5-flash-lite)
+  [904/967] screened (gemini-3.5-flash-lite)
+  [912/967] screened (gemini-3.5-flash-lite)
+  [920/967] screened (gemini-3.5-flash-lite)
+  [928/967] screened (gemini-3.5-flash-lite)
+  [936/967] screened (gemini-3.5-flash-lite)
+  [944/967] screened (gemini-3.5-flash-lite)
+  [952/967] screened (gemini-3.5-flash-lite)
+  [960/967] screened (gemini-3.5-flash-lite)
+  [967/967] screened (gemini-3.5-flash-lite)
+wrote 887 records to /mnt/extra/projects/photonics-designer/corpus/out/screened.jsonl
+
+=== SCREENING SUMMARY (887 abstracts read) ===
+decision
+exclude    780
+include    107
+
+exclusion reasons:
+exclusion_code
+E-noml      461
+E-review    279
+E-bulk       19
+E-signal     16
+E-notext      5
+
+=== INCLUDED: 107 studies — WHAT HAS BEEN DONE ===
+
+model families:
+model_family
+ANN/MLP                         42
+other                           18
+random forest/boosting          16
+linear/polynomial regression    10
+SVM/SVR                          5
+GAN/generative                   4
+CNN                              4
+RNN/LSTM                         3
+gaussian process/BO              3
+kNN                              1
+none                             1
+
+--- RIGOUR / GAP TABLE (your thesis motivation) ---
+  reported dataset size .......... 13/107
+  stated a split protocol ........ 80/107
+    of which grouped/held-out .... 2/107
+  any uncertainty quantification . 4/107
+  experimental validation ........ 11/107
+
+Full table: /mnt/extra/projects/photonics-designer/corpus/out/master_screened.csv

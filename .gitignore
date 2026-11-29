@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+# COMSOL / large binaries (regenerable by model/tier1_builder.py)
+*.mph
+# server runtime DBs
+*.db
+*.sqlite
+# large regenerable raw corpus
+corpus/out/raw_records.jsonl
+corpus/out/master.jsonl

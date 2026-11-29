@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pcf-spr-ml"
+version = "0.1.0"
+description = "ML-driven design of PCF-SPR sensors: lit corpus, COMSOL data-gen engine, parametric model, and surrogate/designer."
+requires-python = ">=3.11"
+dependencies = ["psutil", "pydantic", "mph", "jpype1", "numpy", "scipy", "pandas"]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx", "fastapi", "uvicorn", "jinja2", "python-multipart", "itsdangerous", "matplotlib"]
+
+[tool.setuptools.packages.find]
+where = ["server/src", "."]
+include = ["simserver*", "model*", "analysis*"]
+exclude = ["*.tests", "*.tests.*"]

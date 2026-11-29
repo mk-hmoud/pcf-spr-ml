@@ -1,0 +1,63 @@
+795 device papers, 283 to extract
+  [8/283] (gemini-3.5-flash-lite)
+  [16/283] (gemini-3.5-flash-lite)
+  [24/283] (gemini-3.5-flash-lite)
+  [32/283] (gemini-3.5-flash-lite)
+  [40/283] (gemini-3.5-flash-lite)
+  [48/283] (gemini-3.5-flash-lite)
+  [56/283] (gemini-3.5-flash-lite)
+  [64/283] (gemini-3.5-flash-lite)
+  [72/283] (gemini-3.5-flash-lite)
+  [80/283] (gemini-3.5-flash-lite)
+  [88/283] (gemini-3.5-flash-lite)
+  [96/283] (gemini-3.5-flash-lite)
+  [104/283] (gemini-3.5-flash-lite)
+  [112/283] (gemini-3.5-flash-lite)
+  [120/283] (gemini-3.5-flash-lite)
+  [128/283] (gemini-3.5-flash-lite)
+  [136/283] (gemini-3.5-flash-lite)
+  [144/283] (gemini-3.5-flash-lite)
+  [152/283] (gemini-3.5-flash-lite)
+  [160/283] (gemini-3.5-flash-lite)
+  [168/283] (gemini-3.5-flash-lite)
+  [176/283] (gemini-3.5-flash-lite)
+  [184/283] (gemini-3.5-flash-lite)
+  [192/283] (gemini-3.5-flash-lite)
+  [200/283] (gemini-3.5-flash-lite)
+  [208/283] (gemini-3.5-flash-lite)
+  [216/283] (gemini-3.5-flash-lite)
+  [224/283] (gemini-3.5-flash-lite)
+  [232/283] (gemini-3.5-flash-lite)
+  [240/283] (gemini-3.5-flash-lite)
+  [248/283] (gemini-3.5-flash-lite)
+  [256/283] (gemini-3.5-flash-lite)
+  [264/283] (gemini-3.5-flash-lite)
+  [272/283] (gemini-3.5-flash-lite)
+  [280/283] (gemini-3.5-flash-lite)
+  [283/283] (gemini-3.5-flash-lite)
+wrote 283 records
+
+=== DESIGN-SPACE PRESSURE TEST  (n=795 device papers mined) ===
+
+metal (plasmonic film):
+metal
+Au            294
+Ag             41
+bimetallic     33
+other          14
+graphene        6
+ITO             5
+Cu              3
+TiN             1
+  (reported in 397/795)
+
+metal thickness [nm]       n=  44  min=     2.5  p25=      35  median=      40  p75=      50  max=     200
+analyte RI min             n= 337  min=    0.99  p25=    1.31  median=    1.33  p75=    1.35  max=    1.53
+analyte RI max             n= 331  min=    1.04  p25=    1.38  median=     1.4  p75=    1.42  max=     2.5
+wavelength min [nm]        n=  65  min=     400  p25=     600  median=     780  p75= 1.4e+03  max= 4.2e+03
+wavelength max [nm]        n=  61  min=     633  p25=1.27e+03  median=1.55e+03  p75=   2e+03  max=5.55e+03
+pitch Λ [µm]               n=   6  min=     0.9  p25=     1.2  median=     1.9  p75=       2  max=     140
+max sensitivity [nm/RIU]   n= 422  min=     312  p25= 7.1e+03  median=1.35e+04  p75= 2.8e+04  max=3.27e+08
+
+analyte RI floor (p05 of min): 1.200   ceiling (p95 of max): 1.495
+wavelength floor (p05 of min): 500 nm  ceiling (p95 of max): 3500 nm

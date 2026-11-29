@@ -1,0 +1,50 @@
+scope=core: 967 rows, 887 already done, 80 to screen in batches of 8
+  [8/80] screened (gemini-3.5-flash-lite)
+  [16/80] screened (gemini-3.5-flash-lite)
+  [24/80] screened (gemini-3.5-flash-lite)
+  [32/80] screened (gemini-3.5-flash-lite)
+  [40/80] screened (gemini-3.5-flash-lite)
+  [48/80] screened (gemini-3.5-flash-lite)
+  [56/80] screened (gemini-3.5-flash-lite)
+  [64/80] screened (gemini-3.5-flash-lite)
+  [72/80] screened (gemini-3.5-flash-lite)
+  [80/80] screened (gemini-3.5-flash-lite)
+wrote 80 records to /mnt/extra/projects/photonics-designer/corpus/out/screened.jsonl
+
+=== SCREENING SUMMARY (967 abstracts read) ===
+decision
+exclude    851
+include    116
+
+exclusion reasons:
+exclusion_code
+E-noml      520
+E-review    291
+E-bulk       19
+E-signal     16
+E-notext      5
+
+=== INCLUDED: 116 studies — WHAT HAS BEEN DONE ===
+
+model families:
+model_family
+ANN/MLP                         47
+other                           18
+random forest/boosting          17
+linear/polynomial regression    10
+CNN                              6
+SVM/SVR                          5
+GAN/generative                   5
+RNN/LSTM                         3
+gaussian process/BO              3
+kNN                              1
+none                             1
+
+--- RIGOUR / GAP TABLE (your thesis motivation) ---
+  reported dataset size .......... 15/116
+  stated a split protocol ........ 89/116
+    of which grouped/held-out .... 2/116
+  any uncertainty quantification . 4/116
+  experimental validation ........ 11/116
+
+Full table: /mnt/extra/projects/photonics-designer/corpus/out/master_screened.csv
