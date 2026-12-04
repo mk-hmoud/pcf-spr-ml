@@ -206,11 +206,16 @@ switching / storing the fundamental during a sweep).
 - [ ] (optional, native hardening) Try continuation + per-step `shift` in the
       study; evaluate a COMSOL **mode-overlap integral** output (Learning Center
       89591) as a stronger tracking signal than `core_frac` for anti-crossings.
-- [ ] Scout-sweep manifest generator (wide coarse grid) driving the existing
-      `simserver` engine; resonance-locate + edge-retry loop.
-- [ ] Zoom-sweep manifest generator (fine grid centred on scout result).
-- [ ] Per-geometry window record stored in provenance (scout range, zoom range,
-      n points, resolved resonance λ, sensing/non-sensing flag).
+- [x] Scout-sweep + zoom generator and planner in `analysis/scout_sweep.py`
+      (coarse wide grid, edge-retry with window shift, fine zoom centred on the
+      scout peak, all clamped to the model contract; engine injected as a
+      `solve_fn` so the loop is unit-tested without COMSOL — 18 tests). Live
+      simserver runner in `pipelines/scout_datagen.py` (same 12 Sobol geometries
+      as the pilot, for a head-to-head comparison).
+- [ ] Per-geometry window record stored in **run provenance** (scout range, zoom
+      range, n points, resolved resonance λ, sensing/non-sensing). Interim:
+      `scout_datagen.py` writes `scout_results.csv` with status + resolved λ per
+      (geometry, n_a); still to fold into the `run_provenance` table.
 - [ ] Re-run the pilot's 12 geometries two-stage; confirm monotonic red-shift and
       stable nm/RIU on g02/g07/g11, and in-window resonances for g01/g05/g09.
 - [ ] Device-level validation (task after this): reproduce Yaşlı 2021 with the

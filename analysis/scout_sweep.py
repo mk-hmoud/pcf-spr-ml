@@ -1,0 +1,299 @@
+"""Two-stage adaptive wavelength sweep (Step-1, task #3).
+
+``docs/lambda-window-scope.md`` concluded that a single fixed [1.2, 1.8] um
+window at a 40 nm step cannot both contain and resolve the SPR resonance across
+geometries: the resonance spans ~1.28 -> >=1.8 um *between* geometries, and the
+peaks are broad enough that argmax at 40 nm jitters more than the true n_a
+red-shift. The fix is a per-(geometry, n_a) **adaptive sweep**:
+
+  Stage 1 -- SCOUT: a coarse, wide sweep to locate the resonance. If the located
+             peak sits at a window edge, shift the window toward that edge and
+             re-scout (bounded retries). If no prominent peak appears, flag the
+             (geometry, n_a) as non-sensing in this band.
+  Stage 2 -- ZOOM: a fine sweep centred on the scout resonance, resolving the
+             peak wavelength to sub-step precision for a trustworthy sensitivity.
+
+This module is the sweep *generator* and the scout/zoom *planner*. It reuses the
+existing Tier-1 model manifest (``model.tier1``) -- the model-level manifest is
+unchanged; what the scout varies is the per-job sweep spec (the lambda list plus
+geometry/n_a). Resonance location reuses the core-mode tracker's robust picker
+(``analysis.mode_tracker``).
+
+The engine itself (``simserver``) is injected as a ``solve_fn`` callback so the
+scout->retry->zoom loop is fully unit-testable without COMSOL; the thin live
+runner lives in ``pipelines/scout_datagen.py``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+import numpy as np
+import pandas as pd
+
+from analysis.mode_tracker import TrackerConfig, track_dataset
+from model import tier1
+
+# Hard bounds from the model contract -- the COMSOL model is only valid for l in
+# this range, so every scout/zoom window is clamped to it.
+_L_MIN = float(tier1.PARAMETERS["l"]["min"])
+_L_MAX = float(tier1.PARAMETERS["l"]["max"])
+_L_UNIT = tier1.PARAMETERS["l"]["unit"]
+
+
+# --------------------------------------------------------------------------- #
+# Configuration
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class ScoutConfig:
+    # Stage 1 -- scout (coarse, wide).
+    scout_lam_min: float = 1.10
+    scout_lam_max: float = 2.20       # clamped to the contract's _L_MAX
+    n_scout: int = 12
+    # On an edge hit, shift the whole scout window this far toward that edge.
+    shift: float = 0.30
+    max_retries: int = 2
+
+    # Stage 2 -- zoom (fine, focused).
+    zoom_half_width: float = 0.15
+    n_zoom: int = 19
+
+    # Contract clamp (overridable for tests / other models).
+    contract_min: float = _L_MIN
+    contract_max: float = _L_MAX
+    lam_unit: str = _L_UNIT
+
+    # Resonance location on scout/zoom data.
+    tracker: TrackerConfig = field(default_factory=TrackerConfig)
+
+    def __post_init__(self):
+        if not (self.contract_min < self.contract_max):
+            raise ValueError("contract_min must be < contract_max")
+        if self.n_scout < 3 or self.n_zoom < 3:
+            raise ValueError("need >= 3 points per sweep to locate a peak")
+        if self.shift <= 0 or self.zoom_half_width <= 0:
+            raise ValueError("shift and zoom_half_width must be positive")
+
+
+class Action(str, Enum):
+    ACCEPT = "accept"          # prominent interior peak -> proceed to zoom
+    RETRY = "retry"            # peak at an edge -> shift window and re-scout
+    OUT_OF_RANGE = "out_of_range"   # edge but no room left in the contract
+    NON_SENSING = "non_sensing"     # no prominent peak in the window
+
+
+# --------------------------------------------------------------------------- #
+# Grids and job specs
+# --------------------------------------------------------------------------- #
+def _clamp_window(lo: float, hi: float, cfg: ScoutConfig) -> tuple[float, float]:
+    """Clamp a [lo, hi] window to the contract, preserving its width where it
+    can and never collapsing below a 3-point span."""
+    lo = max(lo, cfg.contract_min)
+    hi = min(hi, cfg.contract_max)
+    if hi <= lo:
+        raise ValueError(
+            f"window [{lo}, {hi}] is empty after clamping to the contract "
+            f"[{cfg.contract_min}, {cfg.contract_max}]"
+        )
+    return float(lo), float(hi)
+
+
+def _grid(lo: float, hi: float, n: int, decimals: int = 4) -> np.ndarray:
+    return np.round(np.linspace(lo, hi, n), decimals)
+
+
+def _fmt(lams: np.ndarray, unit: str) -> list[str]:
+    """COMSOL-style value-with-unit strings, matching the pilot's job format."""
+    return [f"{x:g}[{unit}]" for x in lams]
+
+
+def scout_window(cfg: ScoutConfig, lo: float = None, hi: float = None) -> tuple[float, float]:
+    """The clamped scout window; defaults to the config's wide range."""
+    lo = cfg.scout_lam_min if lo is None else lo
+    hi = cfg.scout_lam_max if hi is None else hi
+    return _clamp_window(lo, hi, cfg)
+
+
+def scout_grid(cfg: ScoutConfig, window: tuple[float, float] = None) -> np.ndarray:
+    lo, hi = window if window is not None else scout_window(cfg)
+    return _grid(lo, hi, cfg.n_scout)
+
+
+def zoom_window(center: float, cfg: ScoutConfig) -> tuple[float, float]:
+    return _clamp_window(center - cfg.zoom_half_width, center + cfg.zoom_half_width, cfg)
+
+
+def zoom_grid(center: float, cfg: ScoutConfig) -> np.ndarray:
+    lo, hi = zoom_window(center, cfg)
+    return _grid(lo, hi, cfg.n_zoom)
+
+
+def sweep_job(geometry: dict, na, lam_grid: np.ndarray, cfg: ScoutConfig) -> dict:
+    """One simserver job: a lambda-sweep at fixed (geometry, n_a).
+
+    ``geometry`` = ``{"geometry_group": str, "p": float[um], "dr": float,
+    "tau": float[nm]}`` (the pilot's geometry axes). The lambda list is the
+    in-COMSOL sweep; na/p/dr/tau are single values -- exactly the pilot's shape.
+    """
+    return {
+        "geometry_group": geometry["geometry_group"],
+        "params": {
+            "l": _fmt(np.asarray(lam_grid, float), cfg.lam_unit),
+            "na": f"{float(na):g}",
+            "p": f"{float(geometry['p']):g}[um]",
+            "dr": f"{float(geometry['dr']):g}",
+            "tau": f"{float(geometry['tau']):g}[nm]",
+        },
+    }
+
+
+def scout_jobs(geometries, na_values, cfg: ScoutConfig,
+               window: tuple[float, float] = None) -> list[dict]:
+    """Scout-stage jobs: one coarse lambda sweep per (geometry, n_a)."""
+    grid = scout_grid(cfg, window)
+    return [sweep_job(g, na, grid, cfg) for g in geometries for na in na_values]
+
+
+# --------------------------------------------------------------------------- #
+# Resonance location (reuses the tracker's robust picker)
+# --------------------------------------------------------------------------- #
+@dataclass
+class Located:
+    geometry_group: str
+    na: float
+    resonance_lam: float
+    found: bool
+    at_edge: bool
+    edge: str           # "low" | "high" | "" -- which edge the peak sits on
+    cl_db_per_m: float
+    n_peaks: int
+
+
+def locate_resonances(results_df: pd.DataFrame, cfg: ScoutConfig) -> dict[tuple, Located]:
+    """Run the tracker over sweep results and return the resonance per spectrum."""
+    _, tracks, spec, _ = track_dataset(results_df, cfg.tracker)
+    out: dict[tuple, Located] = {}
+    for key, tr in tracks.items():
+        res = tr.resonance(cfg.tracker)
+        geom, na = key
+        edge = "low" if res.pos == 0 else ("high" if res.pos == tr.n_points - 1 else "")
+        out[(geom, float(na))] = Located(
+            geometry_group=geom, na=float(na), resonance_lam=res.lam,
+            found=res.found, at_edge=res.at_edge, edge=edge,
+            cl_db_per_m=res.cl_db_per_m, n_peaks=res.n_peaks,
+        )
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Scout planning (edge-retry logic) -- pure, no engine
+# --------------------------------------------------------------------------- #
+@dataclass
+class Plan:
+    action: Action
+    center: float = None                 # peak wavelength (ACCEPT)
+    next_window: tuple[float, float] = None  # (RETRY)
+    reason: str = ""
+
+
+def plan_next(loc: Located, window: tuple[float, float], cfg: ScoutConfig,
+              retries_done: int) -> Plan:
+    """Decide what to do after a scout sweep for one (geometry, n_a).
+
+    * prominent interior peak -> ACCEPT (zoom here).
+    * peak at an edge -> the resonance is at/over that edge; shift the window that
+      way and re-scout, unless retries are exhausted or the contract leaves no
+      room -> OUT_OF_RANGE.
+    * no prominent peak -> NON_SENSING (re-scouting the same window won't help).
+    """
+    if loc.found and not loc.at_edge:
+        return Plan(Action.ACCEPT, center=loc.resonance_lam, reason="interior peak")
+
+    if loc.at_edge:
+        lo, hi = window
+        if retries_done >= cfg.max_retries:
+            return Plan(Action.OUT_OF_RANGE, reason="edge peak, retries exhausted")
+        direction = -1.0 if loc.edge == "low" else 1.0
+        new_lo, new_hi = lo + direction * cfg.shift, hi + direction * cfg.shift
+        # No room left against the contract in that direction?
+        if (loc.edge == "high" and hi >= cfg.contract_max) or \
+           (loc.edge == "low" and lo <= cfg.contract_min):
+            return Plan(Action.OUT_OF_RANGE,
+                        reason=f"resonance past the contract {loc.edge} bound")
+        try:
+            nxt = _clamp_window(new_lo, new_hi, cfg)
+        except ValueError:
+            return Plan(Action.OUT_OF_RANGE, reason="shifted window empty after clamp")
+        return Plan(Action.RETRY, next_window=nxt, reason=f"shift {loc.edge}")
+
+    return Plan(Action.NON_SENSING, reason="no prominent peak")
+
+
+# --------------------------------------------------------------------------- #
+# Two-stage orchestration (engine injected as solve_fn)
+# --------------------------------------------------------------------------- #
+@dataclass
+class ScoutResult:
+    geometry_group: str
+    na: float
+    status: str                  # "resolved" | Action.OUT_OF_RANGE | Action.NON_SENSING
+    resonance_lam: float = None  # from the zoom when resolved
+    cl_db_per_m: float = None
+    scout_lam: float = None      # the scout's located wavelength (pre-zoom)
+    attempts: int = 0
+    zoom_window: tuple = None
+    n_peaks: int = 0
+    reason: str = ""
+
+
+def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> list[ScoutResult]:
+    """Drive the adaptive sweep for every (geometry, n_a).
+
+    ``solve_fn(jobs) -> DataFrame`` runs the engine on a list of sweep jobs (as
+    produced by ``scout_jobs`` / ``sweep_job``) and returns a tracker-compatible
+    flattened DataFrame (columns: geometry_group, na, sweep_value, mode_index,
+    neff_real, neff_imag, core_frac). In production it wraps ``simserver``; in
+    tests it is a synthetic solver. One (geometry, n_a) is solved at a time so
+    the edge-retry can re-aim the next scout.
+    """
+    cfg = cfg or ScoutConfig()
+    out: list[ScoutResult] = []
+
+    for g in geometries:
+        for na in na_values:
+            na = float(na)
+            window = scout_window(cfg)
+            attempts = 0
+            plan = None
+            while True:
+                df = solve_fn([sweep_job(g, na, scout_grid(cfg, window), cfg)])
+                loc = locate_resonances(df, cfg)[(g["geometry_group"], na)]
+                attempts += 1
+                plan = plan_next(loc, window, cfg, retries_done=attempts - 1)
+                if plan.action is Action.RETRY:
+                    window = plan.next_window
+                    continue
+                break
+
+            if plan.action is Action.ACCEPT:
+                zw = zoom_window(plan.center, cfg)
+                zdf = solve_fn([sweep_job(g, na, zoom_grid(plan.center, cfg), cfg)])
+                zloc = locate_resonances(zdf, cfg)[(g["geometry_group"], na)]
+                out.append(ScoutResult(
+                    geometry_group=g["geometry_group"], na=na, status="resolved",
+                    resonance_lam=zloc.resonance_lam, cl_db_per_m=zloc.cl_db_per_m,
+                    scout_lam=plan.center, attempts=attempts, zoom_window=zw,
+                    n_peaks=zloc.n_peaks, reason="scout->zoom ok",
+                ))
+            else:
+                out.append(ScoutResult(
+                    geometry_group=g["geometry_group"], na=na,
+                    status=plan.action.value, scout_lam=loc.resonance_lam,
+                    attempts=attempts, reason=plan.reason,
+                ))
+    return out
+
+
+def results_frame(results: list[ScoutResult]) -> pd.DataFrame:
+    return pd.DataFrame([r.__dict__ for r in results])

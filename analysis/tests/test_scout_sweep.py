@@ -1,0 +1,214 @@
+"""Tests for the two-stage adaptive sweep generator/planner.
+
+The engine is injected as a synthetic ``solve_fn`` that returns a loss spectrum
+with a resonance at a chosen wavelength, so the scout -> edge-retry -> zoom loop
+is exercised end to end without COMSOL.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from analysis.scout_sweep import (
+    Action,
+    Located,
+    ScoutConfig,
+    locate_resonances,
+    plan_next,
+    results_frame,
+    run_two_stage,
+    scout_grid,
+    scout_jobs,
+    scout_window,
+    sweep_job,
+    zoom_grid,
+    zoom_window,
+)
+
+GEOM = {"geometry_group": "g00", "p": 2.1, "dr": 0.68, "tau": 54.0}
+
+
+# --------------------------------------------------------------------------- #
+# Grids, clamping, job format
+# --------------------------------------------------------------------------- #
+def test_scout_window_clamped_to_contract():
+    cfg = ScoutConfig(scout_lam_min=1.1, scout_lam_max=2.2,
+                      contract_min=0.5, contract_max=2.0)
+    lo, hi = scout_window(cfg)
+    assert lo == 1.1
+    assert hi == 2.0                      # 2.2 clamped down to the contract
+
+
+def test_scout_grid_shape_and_bounds():
+    cfg = ScoutConfig(n_scout=12)
+    grid = scout_grid(cfg)
+    assert len(grid) == 12
+    assert grid[0] >= cfg.contract_min and grid[-1] <= cfg.contract_max
+    assert np.all(np.diff(grid) > 0)
+
+
+def test_zoom_window_centered_and_clamped():
+    cfg = ScoutConfig(zoom_half_width=0.15)
+    assert zoom_window(1.5, cfg) == (1.35, 1.65)
+    # Near the contract edge it clamps instead of running over.
+    lo, hi = zoom_window(1.95, cfg)
+    assert hi == cfg.contract_max
+    assert len(zoom_grid(1.95, cfg)) == cfg.n_zoom
+
+
+def test_sweep_job_format_matches_pilot():
+    cfg = ScoutConfig()
+    job = sweep_job(GEOM, 1.33, np.array([1.2, 1.4, 1.6]), cfg)
+    assert job["geometry_group"] == "g00"
+    p = job["params"]
+    assert p["l"] == ["1.2[um]", "1.4[um]", "1.6[um]"]
+    assert p["na"] == "1.33"
+    assert p["p"] == "2.1[um]" and p["dr"] == "0.68" and p["tau"] == "54[nm]"
+
+
+def test_scout_jobs_one_per_geom_na():
+    cfg = ScoutConfig()
+    geoms = [GEOM, {"geometry_group": "g01", "p": 2.3, "dr": 0.5, "tau": 40.0}]
+    jobs = scout_jobs(geoms, [1.33, 1.36, 1.39], cfg)
+    assert len(jobs) == 2 * 3
+    assert {j["geometry_group"] for j in jobs} == {"g00", "g01"}
+
+
+def test_bad_config_rejected():
+    with pytest.raises(ValueError):
+        ScoutConfig(n_scout=2)
+    with pytest.raises(ValueError):
+        ScoutConfig(shift=0)
+    with pytest.raises(ValueError):
+        ScoutConfig(contract_min=2.0, contract_max=1.0)
+
+
+# --------------------------------------------------------------------------- #
+# Planner (edge-retry decision logic)
+# --------------------------------------------------------------------------- #
+def _loc(lam, found=True, at_edge=False, edge=""):
+    return Located("g00", 1.33, lam, found, at_edge, edge, 5e4, 1)
+
+
+def test_plan_accepts_interior_peak():
+    cfg = ScoutConfig()
+    plan = plan_next(_loc(1.5), (1.1, 2.0), cfg, retries_done=0)
+    assert plan.action is Action.ACCEPT
+    assert plan.center == 1.5
+
+
+def test_plan_retries_shifting_up_on_high_edge():
+    cfg = ScoutConfig(shift=0.3, contract_max=3.0)   # room above
+    plan = plan_next(_loc(2.0, at_edge=True, edge="high"), (1.4, 2.0), cfg, 0)
+    assert plan.action is Action.RETRY
+    assert plan.next_window == (1.7, 2.3)
+
+
+def test_plan_retries_shifting_down_on_low_edge():
+    cfg = ScoutConfig(shift=0.3, contract_min=0.5)
+    plan = plan_next(_loc(1.1, at_edge=True, edge="low"), (1.1, 1.7), cfg, 0)
+    assert plan.action is Action.RETRY
+    assert plan.next_window == (0.8, 1.4)
+
+
+def test_plan_out_of_range_when_retries_exhausted():
+    cfg = ScoutConfig(max_retries=2, contract_max=3.0)
+    plan = plan_next(_loc(2.0, at_edge=True, edge="high"), (1.4, 2.0), cfg, retries_done=2)
+    assert plan.action is Action.OUT_OF_RANGE
+
+
+def test_plan_out_of_range_at_contract_bound():
+    cfg = ScoutConfig(contract_max=2.0)
+    # Window already at the contract's upper bound -> nowhere to shift.
+    plan = plan_next(_loc(2.0, at_edge=True, edge="high"), (1.7, 2.0), cfg, retries_done=0)
+    assert plan.action is Action.OUT_OF_RANGE
+
+
+def test_plan_non_sensing_when_no_peak():
+    cfg = ScoutConfig()
+    plan = plan_next(_loc(1.5, found=False, at_edge=False), (1.1, 2.0), cfg, 0)
+    assert plan.action is Action.NON_SENSING
+
+
+# --------------------------------------------------------------------------- #
+# Synthetic engine + full two-stage loop
+# --------------------------------------------------------------------------- #
+def _make_solver(resonance_um, strength=8000.0, sigma=0.05, baseline=1000.0):
+    """A solve_fn that returns a Gaussian loss peak at ``resonance_um`` for each
+    job's lambda grid, as a tracker-compatible DataFrame."""
+    def solve(jobs):
+        rows = []
+        for job in jobs:
+            gg = job["geometry_group"]
+            na = float(job["params"]["na"])
+            lams = np.array([float(s.split("[")[0]) for s in job["params"]["l"]])
+            cl = baseline + strength * np.exp(-((lams - resonance_um) ** 2) / (2 * sigma ** 2))
+            imag = cl / (8.686 * (2 * np.pi / (lams * 1e-6)))
+            neff = np.linspace(1.45, 1.42, len(lams))
+            for i, lam in enumerate(lams):
+                rows.append(dict(geometry_group=gg, na=na, sweep_value=lam,
+                                 mode_index=0, neff_real=neff[i],
+                                 neff_imag=imag[i], core_frac=0.9))
+        return pd.DataFrame(rows)
+    return solve
+
+
+def test_locate_resonances_on_synthetic():
+    cfg = ScoutConfig()
+    df = _make_solver(1.5)([sweep_job(GEOM, 1.33, scout_grid(cfg), cfg)])
+    locs = locate_resonances(df, cfg)
+    loc = locs[("g00", 1.33)]
+    assert loc.found
+    assert loc.resonance_lam == pytest.approx(1.5, abs=0.05)
+
+
+def test_two_stage_resolves_interior_resonance():
+    cfg = ScoutConfig()
+    res = run_two_stage([GEOM], [1.33], _make_solver(1.5), cfg)
+    assert len(res) == 1
+    r = res[0]
+    assert r.status == "resolved"
+    assert r.attempts == 1                       # no retry needed
+    # The zoom refines closer to the true resonance than the scout step.
+    assert abs(r.resonance_lam - 1.5) < abs(r.scout_lam - 1.5) + 1e-9
+    assert r.resonance_lam == pytest.approx(1.5, abs=0.02)
+
+
+def test_two_stage_retries_then_resolves_when_resonance_past_edge():
+    # Resonance at 2.35 um: outside the default scout window (clamped to <=2.0),
+    # so the first scout hits the high edge and the window must shift up. Give the
+    # contract room above 2.0 so the shifted scout can reach it.
+    cfg = ScoutConfig(scout_lam_min=1.1, scout_lam_max=2.0, shift=0.3,
+                      max_retries=3, contract_max=2.6, zoom_half_width=0.15)
+    res = run_two_stage([GEOM], [1.33], _make_solver(2.35, sigma=0.06), cfg)
+    r = res[0]
+    assert r.status == "resolved"
+    assert r.attempts >= 2                        # needed at least one shift
+    assert r.resonance_lam == pytest.approx(2.35, abs=0.05)
+
+
+def test_two_stage_non_sensing_when_flat():
+    cfg = ScoutConfig()
+    # Flat spectrum (no peak): strength 0 -> constant loss.
+    res = run_two_stage([GEOM], [1.33], _make_solver(1.5, strength=0.0), cfg)
+    assert res[0].status == Action.NON_SENSING.value
+
+
+def test_two_stage_out_of_range_when_resonance_unreachable():
+    # Resonance just past the contract max: loss still rises to the high edge
+    # (so the peak pins at the edge), but the window is already at contract_max
+    # with no room to shift -> OUT_OF_RANGE.
+    cfg = ScoutConfig(scout_lam_min=1.1, scout_lam_max=2.0, shift=0.3,
+                      max_retries=2, contract_max=2.0)
+    res = run_two_stage([GEOM], [1.33], _make_solver(2.15, sigma=0.15), cfg)
+    assert res[0].status == Action.OUT_OF_RANGE.value
+
+
+def test_results_frame_roundtrip():
+    cfg = ScoutConfig()
+    res = run_two_stage([GEOM], [1.33, 1.36], _make_solver(1.5), cfg)
+    df = results_frame(res)
+    assert len(df) == 2
+    assert set(["geometry_group", "na", "status", "resonance_lam"]).issubset(df.columns)
