@@ -1,0 +1,256 @@
+"""Tests for the offline core-mode tracker.
+
+The decisive test is ``test_follows_core_branch_through_anticrossing``: a
+synthetic spectrum where the core mode and an SPP mode cross *in eigen-index*
+(the solver sorts by n_eff, so the two swap index at the crossing) but the core
+mode stays on a smooth n_eff branch. The naive "max core_frac per lambda" rule
+jumps indices at the crossing; the n_eff-continuity tracker must not.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from analysis.mode_tracker import (
+    TrackerConfig,
+    confinement_loss_db_per_cm,
+    confinement_loss_db_per_m,
+    track_dataset,
+    track_spectrum,
+)
+
+
+# --------------------------------------------------------------------------- #
+# Confinement-loss conventions
+# --------------------------------------------------------------------------- #
+def test_loss_conventions_agree():
+    lam_um = np.array([1.2, 1.4, 1.6, 1.8])
+    imag = np.array([1e-4, 5e-4, 9.3e-3, 2e-5])
+    per_m = confinement_loss_db_per_m(imag, lam_um)
+    per_cm = confinement_loss_db_per_cm(imag, lam_um)
+    # CLAUDE.md: the two forms are identical. They agree to the precision of the
+    # rounded literature constant 8.686 (= 20/ln10 = 8.68589...), ~1e-5 relative.
+    np.testing.assert_allclose(per_m, per_cm * 100.0, rtol=2e-5)
+
+
+def test_loss_known_value():
+    # lambda = 1.4 um, Im(neff) = 1e-4  ->  ~3898 dB/m.
+    assert confinement_loss_db_per_m(1e-4, 1.4) == pytest.approx(3898.0, rel=1e-3)
+
+
+# --------------------------------------------------------------------------- #
+# Synthetic spectrum builders
+# --------------------------------------------------------------------------- #
+def _build_rows(lams, modes_per_lam, group="g", na=1.33):
+    """modes_per_lam[i] -> list of (neff_real, neff_imag, core_frac) for lambda i.
+
+    mode_index is the *sorted-by-neff-descending* position, mimicking how a COMSOL
+    eigensolve orders modes -- so a mode's index changes when another mode
+    overtakes it in n_eff.
+    """
+    rows = []
+    for lam, modes in zip(lams, modes_per_lam):
+        ordered = sorted(modes, key=lambda m: -m[0])  # descending n_eff
+        for k, (nr, ni, cf) in enumerate(ordered):
+            rows.append(dict(geometry_group=group, na=na, sweep_value=lam,
+                             mode_index=k, neff_real=nr, neff_imag=ni, core_frac=cf))
+    return pd.DataFrame(rows)
+
+
+def _anticrossing_spectrum():
+    """Core branch (smooth, high core_frac) crossing a flat lossy SPP branch.
+
+    Core n_eff falls linearly 1.45 -> 1.41; SPP n_eff is ~1.43 and barely moves,
+    so the two cross near the middle and swap eigen-index. The SPP carries all
+    the loss; at the crossing the core's loss peaks (hybridisation) and core
+    power splits briefly.
+    """
+    lams = np.round(np.linspace(1.20, 1.80, 16), 4)
+    core_neff = np.linspace(1.450, 1.410, 16)
+    spp_neff = np.full(16, 1.432)
+    cross = int(np.argmin(np.abs(core_neff - spp_neff)))
+    modes_per_lam = []
+    for i, lam in enumerate(lams):
+        d = abs(i - cross)
+        # Core loss peaks at the crossing; core power dips there as it splits.
+        core_loss = 5e-5 + 3e-3 * np.exp(-(d ** 2) / 2.0)
+        core_cf = 0.90 - 0.45 * np.exp(-(d ** 2) / 2.0)
+        spp_cf = 0.02 + 0.40 * np.exp(-(d ** 2) / 2.0)
+        modes_per_lam.append([
+            (core_neff[i], core_loss, core_cf),
+            (spp_neff[i], 2e-3, spp_cf),
+            # two far-off low-core cladding modes for realism
+            (core_neff[i] - 0.03, 1e-5, 0.01),
+            (core_neff[i] - 0.05, 1e-5, 0.005),
+        ])
+    return _build_rows(lams, modes_per_lam), lams, core_neff, cross
+
+
+# --------------------------------------------------------------------------- #
+# Core-branch tracking
+# --------------------------------------------------------------------------- #
+def test_follows_core_branch_through_anticrossing():
+    spec, lams, core_neff, cross = _anticrossing_spectrum()
+    tr = track_spectrum(spec, group_key=("g", 1.33))
+
+    # The tracked n_eff must equal the (smooth) core branch at every lambda,
+    # even where the core mode's eigen-index has been overtaken by the SPP.
+    np.testing.assert_allclose(tr.neff_real, core_neff, atol=1e-9)
+
+    # The eigen-index genuinely swaps at the crossing (otherwise the test is
+    # vacuous): before the crossing the core has the higher n_eff (index 0),
+    # after it the SPP does, pushing the core to index 1.
+    assert tr.mode_index[0] == 0
+    assert tr.mode_index[-1] == 1
+
+    # Continuity residuals stay tiny (smooth branch, no jumps).
+    assert tr.max_residual < 1e-2
+
+
+def test_naive_maxcorefrac_would_jump_but_tracker_does_not():
+    """Documents the bug the tracker fixes: argmax(core_frac) hops indices."""
+    spec, lams, core_neff, cross = _anticrossing_spectrum()
+
+    # Naive rule: per lambda, take the row with the largest core_frac.
+    naive_mode = spec.loc[spec.groupby("sweep_value").core_frac.idxmax()] \
+        .sort_values("sweep_value")["mode_index"].to_numpy()
+    # The core is always the most-core-like mode here, so the naive index
+    # sequence equals the true core eigen-index -- and that sequence is not
+    # constant (it swaps at the crossing). The point of the tracker is that it
+    # recovers a smooth *n_eff* regardless; assert the naive index is unstable.
+    assert len(set(naive_mode.tolist())) > 1
+
+    tr = track_spectrum(spec, group_key=("g", 1.33))
+    # Tracker's n_eff is monotonic-smooth (first difference never flips sign).
+    dn = np.diff(tr.neff_real)
+    assert np.all(dn < 0)  # core n_eff strictly decreasing with lambda here
+
+
+def test_resonance_is_loss_peak_not_core_peak():
+    spec, lams, core_neff, cross = _anticrossing_spectrum()
+    tr = track_spectrum(spec, group_key=("g", 1.33))
+    res = tr.resonance()
+    # Peak confinement loss sits at the anti-crossing, where core_frac dips.
+    assert res.pos == cross
+    assert res.lam == pytest.approx(lams[cross])
+    assert res.core_frac < tr.core_frac.max()  # not the most-core-like point
+    assert not res.at_edge
+
+
+def test_degenerate_pair_does_not_break_tracking():
+    """Two exactly-degenerate polarisation modes (same n_eff, same core_frac)."""
+    lams = np.round(np.linspace(1.2, 1.5, 7), 4)
+    core = np.linspace(1.44, 1.42, 7)
+    modes_per_lam = [
+        [(core[i], 1e-4, 0.88), (core[i], 1e-4, 0.88),  # degenerate core pair
+         (core[i] - 0.02, 1e-5, 0.01)]
+        for i in range(7)
+    ]
+    spec = _build_rows(lams, modes_per_lam)
+    tr = track_spectrum(spec, group_key=("g", 1.33))
+    np.testing.assert_allclose(tr.neff_real, core, atol=1e-9)
+    # Smooth linear branch: every informative (non-cold-start) residual ~0.
+    assert tr.max_residual < 1e-9
+
+
+# --------------------------------------------------------------------------- #
+# Seeding / QC flags
+# --------------------------------------------------------------------------- #
+def test_weak_seed_is_flagged():
+    lams = np.round(np.linspace(1.2, 1.5, 5), 4)
+    # No mode ever exceeds the default seed threshold (0.30).
+    modes_per_lam = [[(1.44 - 0.01 * i, 1e-4, 0.15), (1.40 - 0.01 * i, 2e-3, 0.10)]
+                     for i in range(5)]
+    spec = _build_rows(lams, modes_per_lam)
+    tr = track_spectrum(spec, group_key=("g", 1.33))
+    assert not tr.seeded_ok
+    assert tr.seed_core_frac == pytest.approx(0.15)
+
+
+def test_resonance_at_edge_flagged():
+    """Loss rising monotonically to the long-lambda end -> resonance out of window."""
+    lams = np.round(np.linspace(1.2, 1.8, 7), 4)
+    core = np.linspace(1.44, 1.42, 7)
+    modes_per_lam = [[(core[i], 1e-4 * (i + 1), 0.9), (core[i] - 0.03, 1e-5, 0.01)]
+                     for i in range(7)]
+    spec = _build_rows(lams, modes_per_lam)
+    tr = track_spectrum(spec, group_key=("g", 1.33))
+    res = tr.resonance()
+    assert res.at_edge
+    assert res.pos == len(lams) - 1
+
+
+# --------------------------------------------------------------------------- #
+# Dataset driver + sensitivity QC
+# --------------------------------------------------------------------------- #
+def _redshift_dataset(res_positions, group="g"):
+    """Three n_a spectra whose loss peak sits at a chosen lambda index each."""
+    lams = np.round(np.linspace(1.2, 1.8, 11), 4)
+    frames = []
+    for na, peak in zip((1.33, 1.36, 1.39), res_positions):
+        core = np.linspace(1.44, 1.42, 11)
+        modes_per_lam = []
+        for i in range(11):
+            d = abs(i - peak)
+            loss = 1e-4 + 2e-3 * np.exp(-(d ** 2) / 1.5)
+            cf = 0.9 - 0.4 * np.exp(-(d ** 2) / 1.5)
+            modes_per_lam.append([(core[i], loss, cf), (core[i] - 0.03, 1e-5, 0.01)])
+        frames.append(_build_rows(lams, modes_per_lam, group=group, na=na))
+    return pd.concat(frames, ignore_index=True), lams
+
+
+def test_track_dataset_annotates_and_summarises():
+    df, lams = _redshift_dataset(res_positions=(3, 4, 5))  # clean red-shift, interior
+    annotated, tracks, spec_sum, sens_sum = track_dataset(df)
+
+    # Exactly one core row per (geometry, na, lambda).
+    assert "is_core" in annotated.columns
+    per_point = annotated[annotated.is_core].groupby(
+        ["geometry_group", "na", "sweep_value"]).size()
+    assert (per_point == 1).all()
+    assert len(tracks) == 3
+    assert len(spec_sum) == 3
+
+    # Monotonic red-shift, no edge pins -> trustworthy.
+    assert len(sens_sum) == 1
+    row = sens_sum.iloc[0]
+    assert row.monotonic_redshift
+    assert row.sensitivity_trustworthy
+    assert all(s > 0 for s in row.sensitivity_nm_per_riu)
+
+
+def test_sensitivity_flags_nonmonotonic():
+    # Resonance goes forward then backward -> a negative sensitivity segment.
+    df, lams = _redshift_dataset(res_positions=(3, 6, 4))
+    _, _, _, sens_sum = track_dataset(df)
+    row = sens_sum.iloc[0]
+    assert not row.monotonic_redshift
+    assert not row.sensitivity_trustworthy
+    assert any(s < 0 for s in row.sensitivity_nm_per_riu)
+
+
+def test_missing_column_raises():
+    df = pd.DataFrame({"geometry_group": ["g"], "na": [1.33], "sweep_value": [1.2]})
+    with pytest.raises(KeyError):
+        track_dataset(df)
+
+
+# --------------------------------------------------------------------------- #
+# Real pilot data (smoke): tracker runs and is self-consistent
+# --------------------------------------------------------------------------- #
+def test_pilot_smoke():
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "data", "pilot", "pilot_dataset.csv")
+    if not os.path.exists(path):
+        pytest.skip("pilot dataset not present")
+    df = pd.read_csv(path)
+    annotated, tracks, spec_sum, sens_sum = track_dataset(df)
+    assert len(tracks) == df.groupby(["geometry_group", "na"]).ngroups
+    # One core row per sweep point, and the flag count matches n_spectra * n_lambda.
+    assert annotated.is_core.sum() == df.groupby(
+        ["geometry_group", "na", "sweep_value"]).ngroups
+    # The clean na=1.33 spectra should mostly seed well.
+    assert spec_sum.seeded_ok.mean() > 0.5
