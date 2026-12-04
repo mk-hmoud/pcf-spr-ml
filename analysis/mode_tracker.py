@@ -105,6 +105,26 @@ class TrackerConfig:
     # A chosen |neff - predicted| above this flags a possible branch jump.
     residual_warn: float = 3e-3
 
+    # --- resonance picker (find_resonance) ---------------------------------- #
+    # A candidate loss peak must rise at least this fraction of the spectrum's
+    # (max - min) CL above its surrounding baseline to count as a resonance.
+    # Kills low, flat ripples; does NOT kill a tall single-point spike (that is
+    # the width gate's job).
+    resonance_min_prominence_frac: float = 0.25
+    # Minimum peak width in samples (at half-prominence). A soft floor: at this
+    # coarse step a 1-sample feature measures ~1.0 whether real or a spike, so
+    # the shoulder gate below is the real spike rejector; this only drops
+    # pathological sub-sample peaks.
+    resonance_min_width_pts: float = 0.5
+    # Shoulder gate -- the real single-point-spike rejector. The higher of a
+    # peak's two immediate neighbours must itself rise at least this fraction of
+    # the peak's prominence above the peak base. A lone spike has both neighbours
+    # at baseline (ratio ~0); a real resonance has an elevated shoulder (>~0.2).
+    resonance_min_shoulder_frac: float = 0.08
+    # Exclude branch-jump points (track residual > residual_warn) from the peak
+    # search, so a spurious high-loss value on a wrong branch cannot be picked.
+    resonance_mask_branch_jumps: bool = True
+
 
 # --------------------------------------------------------------------------- #
 # Per-spectrum result
@@ -122,6 +142,7 @@ class SpectrumTrack:
     anchor_pos: int              # position in the sorted-lambda axis
     seed_core_frac: float
     seeded_ok: bool
+    cfg: "TrackerConfig" = field(default_factory=lambda: TrackerConfig())
     cl_db_per_m: np.ndarray = field(default=None)
 
     def __post_init__(self):
@@ -138,8 +159,8 @@ class SpectrumTrack:
     def n_points(self) -> int:
         return len(self.lam)
 
-    def resonance(self) -> "ResonanceInfo":
-        return find_resonance(self)
+    def resonance(self, cfg: "TrackerConfig" = None) -> "ResonanceInfo":
+        return find_resonance(self, cfg or self.cfg)
 
 
 # --------------------------------------------------------------------------- #
@@ -251,6 +272,7 @@ def track_spectrum(spec: pd.DataFrame, cfg: TrackerConfig = TrackerConfig(), gro
         anchor_pos=anchor_pos,
         seed_core_frac=seed_cf,
         seeded_ok=seed_cf >= cfg.seed_min_core_frac,
+        cfg=cfg,
     )
 
 
@@ -259,24 +281,108 @@ def track_spectrum(spec: pd.DataFrame, cfg: TrackerConfig = TrackerConfig(), gro
 # --------------------------------------------------------------------------- #
 @dataclass
 class ResonanceInfo:
-    lam: float                  # wavelength of peak confinement loss (microns)
-    cl_db_per_m: float          # peak loss
-    core_frac: float            # core fraction of the tracked mode at the peak
+    lam: float                  # wavelength of peak confinement loss (microns),
+                                #   parabola-refined to sub-step when interior
+    cl_db_per_m: float          # peak loss (refined)
+    core_frac: float            # core fraction of the tracked mode at the peak sample
     at_edge: bool               # peak at the first/last swept lambda -> window too narrow
-    pos: int
+    pos: int                    # nearest sample index of the peak
+    found: bool                 # a prominent, wide-enough peak was found (vs fallback)
+    prominence: float           # prominence of the chosen peak [dB/m] (0 for fallback)
+    width_pts: float            # width of the chosen peak in samples (0 for fallback)
+    n_peaks: int                # number of qualifying peaks (>1 hints multi-resonance)
 
 
-def find_resonance(track: SpectrumTrack) -> ResonanceInfo:
-    """Resonance = wavelength of maximum confinement loss on the tracked branch."""
-    cl = track.cl_db_per_m
-    pos = int(np.argmax(cl))
-    return ResonanceInfo(
-        lam=float(track.lam[pos]),
-        cl_db_per_m=float(cl[pos]),
-        core_frac=float(track.core_frac[pos]),
-        at_edge=(pos == 0 or pos == len(cl) - 1),
-        pos=pos,
-    )
+def _parabolic_vertex(x, y):
+    """Vertex (x*, y*) of the parabola through three points. Returns (x1,y1) if
+    the fit is degenerate or opens upward (not a maximum)."""
+    (x0, x1, x2), (y0, y1, y2) = x, y
+    denom = (x0 - x1) * (x0 - x2) * (x1 - x2)
+    if denom == 0:
+        return x1, y1
+    a = (x2 * (y1 - y0) + x1 * (y0 - y2) + x0 * (y2 - y1)) / denom
+    b = (x2 ** 2 * (y0 - y1) + x1 ** 2 * (y2 - y0) + x0 ** 2 * (y1 - y2)) / denom
+    if a >= 0:                       # not a downward parabola -> no interior max
+        return x1, y1
+    xv = -b / (2 * a)
+    if not (x0 <= xv <= x2):         # vertex outside the bracket -> distrust
+        return x1, y1
+    c = y1 - a * x1 ** 2 - b * x1
+    return xv, a * xv ** 2 + b * xv + c
+
+
+def find_resonance(track: SpectrumTrack, cfg: "TrackerConfig" = None) -> ResonanceInfo:
+    """Robust resonance = the dominant confinement-loss peak on the tracked branch.
+
+    Unlike bare argmax this (1) ignores branch-jump points, (2) requires the peak
+    to be prominent and more than one sample wide (rejects lone numerical spikes),
+    and (3) refines the peak wavelength to sub-step precision with a parabola. When
+    no qualifying interior peak exists (loss rising monotonically to an edge, or a
+    flat/weak spectrum) it falls back to argmax and reports found=False.
+    """
+    from scipy.signal import find_peaks, peak_prominences, peak_widths
+
+    cfg = cfg or track.cfg
+    cl = np.asarray(track.cl_db_per_m, dtype=float)
+    lam = track.lam
+    n = len(cl)
+
+    # (1) Mask branch-jump points so they cannot be picked.
+    search = cl.copy()
+    if cfg.resonance_mask_branch_jumps:
+        bad = np.nan_to_num(track.residual, nan=0.0) > cfg.residual_warn
+        if bad.any():
+            search[bad] = np.nanmin(cl[~bad]) if (~bad).any() else np.nanmin(cl)
+
+    def _result(pos, found, prom=0.0, width=0.0, n_peaks=0):
+        # Parabolic refinement for interior peaks only.
+        if 0 < pos < n - 1:
+            xv, yv = _parabolic_vertex(lam[pos - 1:pos + 2], search[pos - 1:pos + 2])
+        else:
+            xv, yv = float(lam[pos]), float(cl[pos])
+        return ResonanceInfo(
+            lam=float(xv), cl_db_per_m=float(max(yv, cl[pos])),
+            core_frac=float(track.core_frac[pos]),
+            at_edge=(pos == 0 or pos == n - 1),
+            pos=int(pos), found=found,
+            prominence=float(prom), width_pts=float(width), n_peaks=int(n_peaks),
+        )
+
+    if n < 3 or float(np.nanmax(search) - np.nanmin(search)) <= 0:
+        return _result(int(np.argmax(search)), found=False)
+
+    peaks, _ = find_peaks(search)
+    if len(peaks) == 0:
+        # Monotonic to an edge, or flat -> resonance at/over the window edge.
+        return _result(int(np.argmax(search)), found=False)
+    proms = peak_prominences(search, peaks)[0]
+    widths = peak_widths(search, peaks, rel_height=0.5)[0]
+
+    # (2) Spike gates FIRST -- drop lone single-sample spikes before they can
+    # inflate the prominence scale and crowd out the real (broad) resonance.
+    # Width floor plus a shoulder test (the higher immediate neighbour must be
+    # elevated, so an isolated spike with both neighbours at baseline is cut).
+    nb = np.maximum(search[np.maximum(peaks - 1, 0)],
+                    search[np.minimum(peaks + 1, n - 1)])
+    shoulder = (nb - (search[peaks] - proms)) / np.where(proms > 0, proms, 1.0)
+    keep = (widths >= cfg.resonance_min_width_pts) & \
+           (shoulder >= cfg.resonance_min_shoulder_frac)
+    peaks, proms, widths = peaks[keep], proms[keep], widths[keep]
+    if len(peaks) == 0:
+        return _result(int(np.argmax(search)), found=False)
+
+    # (3) Prominence gate, scaled to the surviving peaks (not the spike-inflated
+    # global max): a real resonance must stand clear of the baseline.
+    ref_range = float(search[peaks].max() - np.nanmin(search))
+    min_prom = cfg.resonance_min_prominence_frac * ref_range
+    keep = proms >= min_prom
+    peaks, proms, widths = peaks[keep], proms[keep], widths[keep]
+    if len(peaks) == 0:
+        return _result(int(np.argmax(search)), found=False)
+
+    best = int(np.argmax(proms))               # dominant qualifying peak
+    return _result(int(peaks[best]), found=True,
+                   prom=proms[best], width=widths[best], n_peaks=len(peaks))
 
 
 # --------------------------------------------------------------------------- #
@@ -323,6 +429,10 @@ def track_dataset(df: pd.DataFrame, cfg: TrackerConfig = TrackerConfig()):
             "resonance_cl_db_per_m": res.cl_db_per_m,
             "resonance_core_frac": res.core_frac,
             "resonance_at_edge": res.at_edge,
+            "resonance_found": res.found,
+            "resonance_prominence": res.prominence,
+            "resonance_width_pts": res.width_pts,
+            "resonance_n_peaks": res.n_peaks,
         })
 
     annotated = df.copy()
@@ -345,6 +455,10 @@ def _sensitivity_summary(spectrum_summary: pd.DataFrame, cfg: TrackerConfig) -> 
         na = g["na"].to_numpy(dtype=float)
         lam = g["resonance_lam"].to_numpy(dtype=float)
         edge = g["resonance_at_edge"].to_numpy(dtype=bool)
+        found = g["resonance_found"].to_numpy(dtype=bool) if "resonance_found" in g \
+            else np.ones(len(na), dtype=bool)
+        multi = bool((g["resonance_n_peaks"].to_numpy() > 1).any()) \
+            if "resonance_n_peaks" in g else False
         # Piecewise sensitivity in nm/RIU (lambda is microns -> nm = *1000).
         sens = np.diff(lam) * 1000.0 / np.diff(na) if len(na) > 1 else np.array([])
         any_negative = bool(np.any(sens < 0)) if sens.size else False
@@ -353,11 +467,15 @@ def _sensitivity_summary(spectrum_summary: pd.DataFrame, cfg: TrackerConfig) -> 
             "na": list(np.round(na, 4)),
             "resonance_lam": list(np.round(lam, 4)),
             "resonance_at_edge": list(edge),
+            "resonance_found": list(found),
+            "multi_peak": multi,
             "sensitivity_nm_per_riu": list(np.round(sens, 1)),
             "monotonic_redshift": not any_negative,
-            # Trustworthy only if the red-shift is monotonic AND no endpoint sat
-            # at the swept-window edge (edge => resonance likely out of window).
-            "sensitivity_trustworthy": (not any_negative) and (not edge.any()),
+            # Trustworthy only if every n_a resonance was actually found (a
+            # prominent, wide peak -- not a fallback), the red-shift is monotonic,
+            # and no endpoint sat at the swept-window edge (edge => out of window).
+            "sensitivity_trustworthy": (not any_negative) and (not edge.any())
+                                       and bool(found.all()),
         })
     return pd.DataFrame(rows)
 
@@ -437,10 +555,14 @@ def _main(argv=None):
     print(f"  weak core seed (cf<{TrackerConfig().seed_min_core_frac}): {len(bad_seed)}")
     print(f"  continuity residual > {TrackerConfig().residual_warn}: {len(jumps)}")
     print(f"  resonance at window edge (widen lambda window, task #3): {len(edges)}")
+    not_found = spec_sum[~spec_sum.resonance_found]
+    multi = spec_sum[spec_sum.resonance_n_peaks > 1]
+    print(f"  no prominent resonance found (weak/out-of-window): {len(not_found)}")
+    print(f"  multi-peak spectra (possible 2nd resonance): {len(multi)}")
     if not sens_sum.empty:
         untrust = sens_sum[~sens_sum.sensitivity_trustworthy]
         print(f"  geometries with untrustworthy sensitivity "
-              f"(non-monotonic or edge-pinned): {len(untrust)}/{len(sens_sum)}")
+              f"(non-monotonic, edge-pinned, or unfound): {len(untrust)}/{len(sens_sum)}")
 
     if args.out:
         annotated.to_csv(args.out, index=False)

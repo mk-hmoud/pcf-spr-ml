@@ -134,7 +134,10 @@ def test_resonance_is_loss_peak_not_core_peak():
     res = tr.resonance()
     # Peak confinement loss sits at the anti-crossing, where core_frac dips.
     assert res.pos == cross
-    assert res.lam == pytest.approx(lams[cross])
+    # Parabola-refined wavelength lands within one sweep step of the peak sample.
+    step = float(np.diff(lams).mean())
+    assert abs(res.lam - lams[cross]) < step
+    assert res.found
     assert res.core_frac < tr.core_frac.max()  # not the most-core-like point
     assert not res.at_edge
 
@@ -180,6 +183,97 @@ def test_resonance_at_edge_flagged():
     res = tr.resonance()
     assert res.at_edge
     assert res.pos == len(lams) - 1
+
+
+# --------------------------------------------------------------------------- #
+# Robust resonance picker
+# --------------------------------------------------------------------------- #
+def _spectrum_from_cl(lams, cl, core_neff=None, core_frac=None):
+    """One-mode-per-lambda spectrum with a prescribed confinement-loss curve.
+
+    Back out neff_imag from CL [dB/m] = 8.686*(2pi/lambda)*imag so the tracker's
+    own loss computation reproduces ``cl``.
+    """
+    lams = np.asarray(lams, float); cl = np.asarray(cl, float)
+    lam_m = lams * 1e-6
+    imag = cl / (8.686 * (2 * np.pi / lam_m))
+    if core_neff is None:
+        core_neff = np.linspace(1.45, 1.42, len(lams))
+    if core_frac is None:
+        core_frac = np.full(len(lams), 0.9)
+    rows = [dict(geometry_group="g", na=1.33, sweep_value=l, mode_index=0,
+                 neff_real=nr, neff_imag=ii, core_frac=cf)
+            for l, nr, ii, cf in zip(lams, core_neff, imag, core_frac)]
+    return pd.DataFrame(rows)
+
+
+def test_picker_rejects_single_point_spike():
+    """A lone tall spike (1 sample wide) must not be picked as the resonance."""
+    lams = np.round(np.linspace(1.2, 1.8, 16), 4)
+    # Broad real peak around index 9, plus a 1-point spike at index 2.
+    cl = 1000 + 8000 * np.exp(-((np.arange(16) - 9) ** 2) / 4.0)
+    cl[2] = 50000.0  # spike, taller than the real peak but one sample wide
+    spec = _spectrum_from_cl(lams, cl)
+    res = track_spectrum(spec, group_key=("g", 1.33)).resonance()
+    assert res.found
+    assert abs(res.pos - 9) <= 1          # the broad peak, not the spike at 2
+    assert res.pos != 2
+
+
+def test_picker_centroid_accuracy_offcenter_peak():
+    """Parabolic refinement recovers a peak between two samples."""
+    lams = np.round(np.linspace(1.2, 1.8, 31), 4)
+    true_lam = 1.517                       # deliberately between grid points
+    cl = 1000 + 9000 * np.exp(-((lams - true_lam) ** 2) / (2 * 0.02 ** 2))
+    spec = _spectrum_from_cl(lams, cl)
+    res = track_spectrum(spec, group_key=("g", 1.33)).resonance()
+    step = float(np.diff(lams).mean())
+    assert res.found
+    # Refined lambda is closer to the truth than the nearest grid sample.
+    assert abs(res.lam - true_lam) < step / 2
+
+
+def test_picker_no_prominent_peak_falls_back():
+    """Monotonic-to-edge loss: no interior peak -> found=False, at_edge=True."""
+    lams = np.round(np.linspace(1.2, 1.8, 16), 4)
+    cl = np.linspace(1000, 9000, 16)       # rising to the red edge
+    spec = _spectrum_from_cl(lams, cl)
+    res = track_spectrum(spec, group_key=("g", 1.33)).resonance()
+    assert not res.found
+    assert res.at_edge
+    assert res.pos == len(lams) - 1
+
+
+def test_picker_counts_multiple_peaks():
+    """Two comparable resonances -> n_peaks == 2 (multi-resonance hint)."""
+    lams = np.round(np.linspace(1.2, 1.8, 31), 4)
+    x = np.arange(31)
+    cl = 500 + 8000 * np.exp(-((x - 8) ** 2) / 3.0) + 7000 * np.exp(-((x - 22) ** 2) / 3.0)
+    spec = _spectrum_from_cl(lams, cl)
+    res = track_spectrum(spec, group_key=("g", 1.33)).resonance()
+    assert res.found
+    assert res.n_peaks == 2
+    assert abs(res.pos - 8) <= 1           # picks the taller (first) peak
+
+
+def test_picker_masks_branch_jump_point():
+    """A high-residual (branch-jump) point with huge CL is excluded from search."""
+    from analysis.mode_tracker import SpectrumTrack, TrackerConfig
+    lams = np.round(np.linspace(1.2, 1.8, 16), 4)
+    cl = 1000 + 6000 * np.exp(-((np.arange(16) - 10) ** 2) / 4.0)
+    imag = cl / (8.686 * (2 * np.pi / (lams * 1e-6)))
+    residual = np.full(16, 1e-4)
+    residual[3] = 0.05                      # branch jump
+    imag[3] = imag.max() * 20              # with a spurious huge loss
+    tr = SpectrumTrack(group_key=("g", 1.33), row_index=np.arange(16), lam=lams,
+                       mode_index=np.zeros(16, int),
+                       neff_real=np.linspace(1.45, 1.42, 16), neff_imag=imag,
+                       core_frac=np.full(16, 0.9), residual=residual,
+                       anchor_pos=0, seed_core_frac=0.9, seeded_ok=True,
+                       cfg=TrackerConfig())
+    res = tr.resonance()
+    assert res.pos != 3                     # the masked spike is not chosen
+    assert abs(res.pos - 10) <= 1
 
 
 # --------------------------------------------------------------------------- #

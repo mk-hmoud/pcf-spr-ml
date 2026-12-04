@@ -199,8 +199,10 @@ switching / storing the fundamental during a sweep).
 
 ## Deliverables / checklist
 
-- [ ] Robust resonance picker in `mode_tracker.py` (prominence, width, centroid,
-      residual gate) + tests.
+- [x] Robust resonance picker in `mode_tracker.py` (prominence + width + shoulder
+      spike gate, parabolic centroid refinement, branch-jump residual mask) +
+      tests. Reports `found` / `n_peaks`; pilot: honest 3/12 trustworthy (g00, g06,
+      g10), the g08 single-point spike no longer mis-picked.
 - [ ] (optional, native hardening) Try continuation + per-step `shift` in the
       study; evaluate a COMSOL **mode-overlap integral** output (Learning Center
       89591) as a stronger tracking signal than `core_frac` for anti-crossings.
