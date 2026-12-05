@@ -199,10 +199,16 @@ switching / storing the fundamental during a sweep).
 
 ## Deliverables / checklist
 
-- [x] Robust resonance picker in `mode_tracker.py` (prominence + width + shoulder
-      spike gate, parabolic centroid refinement, branch-jump residual mask) +
-      tests. Reports `found` / `n_peaks`; pilot: honest 3/12 trustworthy (g00, g06,
-      g10), the g08 single-point spike no longer mis-picked.
+- [x] Robust resonance picker in `mode_tracker.py` (**local-baseline prominence** +
+      width + shoulder spike gate, parabolic centroid refinement, branch-jump
+      residual mask) + tests. Reports `found` / `n_peaks`; pilot: honest 3/12
+      trustworthy (g00, g06, g10), the g08 single-point spike no longer mis-picked.
+      The prominence gate measures a peak's rise above its *deepest* adjacent valley
+      (best side), not scipy's symmetric prominence (rise above the *higher* base):
+      an SPR peak climbs steeply from baseline on the blue side but trails a high
+      red-tail, so the symmetric form under-rates it when the window ends on that
+      tail. This cleared all the false `non_sensing` below (see regression test
+      `test_picker_finds_broad_peak_with_high_red_tail`, the real g01 na=1.33 shape).
 - [ ] (optional, native hardening) Try continuation + per-step `shift` in the
       study; evaluate a COMSOL **mode-overlap integral** output (Learning Center
       89591) as a stronger tracking signal than `core_frac` for anti-crossings.
@@ -216,16 +222,61 @@ switching / storing the fundamental during a sweep).
       range, n points, resolved resonance λ, sensing/non-sensing). Interim:
       `scout_datagen.py` writes `scout_results.csv` with status + resolved λ per
       (geometry, n_a); still to fold into the `run_provenance` table.
-- [ ] Re-run the pilot's 12 geometries two-stage; confirm monotonic red-shift and
-      stable nm/RIU on g02/g07/g11, and in-window resonances for g01/g05/g09.
+- [x] Re-run the pilot's 12 geometries two-stage.
+      - **First live run (2026-12-04, archived `data/scout_run1/`): 26/36 resolved,
+        64 solves, 46 min.** Surfaced false `non_sensing` (6/12 at na=1.33).
+      - **Second live run (2026-12-05, `data/scout/`, after the local-baseline
+        prominence fix): 32/36 resolved, 51 min.** All 6 false `non_sensing` cleared.
+        The 4 still unresolved are all *genuine*, not picker bugs: g05/1.36 and
+        g09/1.36 `out_of_range` (resonance genuinely past the 2.0 µm contract edge);
+        g03/1.39 `non_sensing` (corrupted tracking, `max_residual`≈0.039 — a real
+        multi-branch failure, correctly not silently "resolved"); g04/1.39
+        `non_sensing` (a 245k dB/m single-point boundary spike, no in-band peak).
+- [x] **Seed the zoom tracker from the scout branch.** The 2nd run showed only
+      **20/32 resolved were trustworthy** (interior zoom peak, `n_peaks`≥1); the
+      other **12 were fallback-to-edge** (`n_peaks`=0, refined λ pinned to a zoom
+      boundary). Mechanism (confirmed on g01 na=1.33, `data/scout/scout.db` job 8):
+      at resonance the core power *splits* across hybrid modes — the highest-
+      `core_frac` modes (cf≈0.70) are the **low-loss** branch (7–15k dB/m) while the
+      high-loss SPP-coupled branch (CL≈68–79k) has low `core_frac` (0.01–0.2). The
+      zoom grid sits *entirely inside* the anti-crossing, so its independent
+      "anchor = global-max `core_frac`" locks the wrong (low-loss) hybrid and tracks
+      a monotonic flank → fallback-to-edge. The scout gets it right because it
+      anchors *away* from resonance and follows that branch in. **Fix shipped:**
+      `mode_tracker.BranchSeed` + `track_spectrum(..., seed=)`; the zoom now anchors
+      at the point nearest the scout's clean anchor on the mode whose n_eff
+      continues the scout branch, not on `core_frac` (`scout_sweep.run_two_stage`
+      passes `branch_seed_from_track(scout_track)` into the zoom). Tests:
+      `test_seed_recovers_high_loss_branch`, `test_unseeded_zoom_anchors_wrong_branch_inside_crossing`.
+      **Result (replay through the real `run_two_stage` against the 2nd run's solved
+      jobs — identical to a fresh solve, since the seed changes only offline
+      tracking, not the λ grids COMSOL evaluates): 32/36 resolved, now 30 interior /
+      2 fallback.** Canonical `data/scout/scout_results.csv` (unseeded kept as
+      `scout_results_unseeded.csv`). The 2 residual fallbacks (g01/1.36, g04/1.33)
+      are on the correct high-loss branch but peak at a zoom boundary → a zoom
+      re-centre/widen refinement, not a branch error.
+- [ ] **Cross-na branch consistency (next).** With the zoom fixed, the across-na
+      non-monotonicity *persists on clean interior peaks* (e.g. g08: λ 1.586→1.614→
+      1.402 with CL collapsing 128k→57k→2.7k; g02: 1.536→1.604→1.533), so it is NOT
+      a zoom artifact. Each (geometry, n_a) is tracked independently, so different
+      n_a can settle on different hybrids at the crossing. The same seeding idea
+      lifts one level: track n_a=1.33 first, then seed n_a=1.36 / 1.39 from the
+      previous n_a's branch, enforcing one physical branch across the whole n_a
+      family. Monotonic with all-clean zooms today: g00, g06, g10.
 - [ ] Device-level validation (task after this): reproduce Yaşlı 2021 with the
       adaptive sweep.
 
 ## Open question for the advisor
 
-g02/g07/g11 show a clean resonance that does **not** red-shift monotonically with
-n_a at 40 nm resolution. The working hypothesis is pure argmax quantization (broad
-peaks), which the fine zoom will settle. If, after zooming, the non-monotonicity
-persists, the alternative is **multiple resonance branches** (e.g. a higher-order
-plasmonic mode entering the window) — which would change how we define "the"
-resonance label for the surrogate. Flagging now; the zoom data will decide.
+Right at the SPR anti-crossing the fundamental core mode maximally hybridizes with
+the plasmonic mode: core power redistributes across several eigenmodes
+(`core_frac`≈0.70 on the low-loss hybrid, ≤0.2 on the high-loss one — see job 8
+above), so "the core mode" is genuinely ambiguous *at* resonance. The n_eff-
+continuity tracker resolves this by anchoring away from resonance and following one
+branch through — which is why the scout is correct and the independently-anchored
+zoom is not. The modelling question: for the surrogate's loss label, is "the
+resonance" always the CL peak on the branch that is core-like *off*-resonance
+(current definition), or should a higher-order plasmonic branch entering the window
+be labelled as a second resonance? This only matters for geometries where a second
+branch carries comparable loss; the zoom-seeding fix above will show which (if any)
+those are.

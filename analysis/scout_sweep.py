@@ -32,7 +32,12 @@ from enum import Enum
 import numpy as np
 import pandas as pd
 
-from analysis.mode_tracker import TrackerConfig, track_dataset
+from analysis.mode_tracker import (
+    BranchSeed,
+    TrackerConfig,
+    branch_seed_from_track,
+    track_dataset,
+)
 from model import tier1
 
 # Hard bounds from the model contract -- the COMSOL model is only valid for l in
@@ -170,20 +175,34 @@ class Located:
     n_peaks: int
 
 
-def locate_resonances(results_df: pd.DataFrame, cfg: ScoutConfig) -> dict[tuple, Located]:
+def _located_from_track(geom, na, tr, cfg: ScoutConfig) -> Located:
+    """Build a ``Located`` from a finished track (its dominant resonance)."""
+    res = tr.resonance(cfg.tracker)
+    edge = "low" if res.pos == 0 else ("high" if res.pos == tr.n_points - 1 else "")
+    return Located(
+        geometry_group=geom, na=float(na), resonance_lam=res.lam,
+        found=res.found, at_edge=res.at_edge, edge=edge,
+        cl_db_per_m=res.cl_db_per_m, n_peaks=res.n_peaks,
+    )
+
+
+def track_and_locate(results_df: pd.DataFrame, cfg: ScoutConfig,
+                     seed: BranchSeed = None) -> dict[tuple, tuple]:
+    """Track each spectrum and return ``{(geom, na): (Located, SpectrumTrack)}``.
+
+    ``seed`` continues a prior branch into this sweep (used for the zoom); it is
+    meant for a single-spectrum frame -- see ``track_dataset``.
+    """
+    _, tracks, _, _ = track_dataset(results_df, cfg.tracker, seed=seed)
+    return {(geom, float(na)): (_located_from_track(geom, na, tr, cfg), tr)
+            for (geom, na), tr in tracks.items()}
+
+
+def locate_resonances(results_df: pd.DataFrame, cfg: ScoutConfig,
+                      seed: BranchSeed = None) -> dict[tuple, Located]:
     """Run the tracker over sweep results and return the resonance per spectrum."""
-    _, tracks, spec, _ = track_dataset(results_df, cfg.tracker)
-    out: dict[tuple, Located] = {}
-    for key, tr in tracks.items():
-        res = tr.resonance(cfg.tracker)
-        geom, na = key
-        edge = "low" if res.pos == 0 else ("high" if res.pos == tr.n_points - 1 else "")
-        out[(geom, float(na))] = Located(
-            geometry_group=geom, na=float(na), resonance_lam=res.lam,
-            found=res.found, at_edge=res.at_edge, edge=edge,
-            cl_db_per_m=res.cl_db_per_m, n_peaks=res.n_peaks,
-        )
-    return out
+    return {k: loc for k, (loc, _tr) in
+            track_and_locate(results_df, cfg, seed=seed).items()}
 
 
 # --------------------------------------------------------------------------- #
@@ -266,9 +285,10 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
             window = scout_window(cfg)
             attempts = 0
             plan = None
+            scout_track = None
             while True:
                 df = solve_fn([sweep_job(g, na, scout_grid(cfg, window), cfg)])
-                loc = locate_resonances(df, cfg)[(g["geometry_group"], na)]
+                loc, scout_track = track_and_locate(df, cfg)[(g["geometry_group"], na)]
                 attempts += 1
                 plan = plan_next(loc, window, cfg, retries_done=attempts - 1)
                 if plan.action is Action.RETRY:
@@ -279,7 +299,10 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
             if plan.action is Action.ACCEPT:
                 zw = zoom_window(plan.center, cfg)
                 zdf = solve_fn([sweep_job(g, na, zoom_grid(plan.center, cfg), cfg)])
-                zloc = locate_resonances(zdf, cfg)[(g["geometry_group"], na)]
+                # Seed the zoom from the scout branch so it continues the same
+                # n_eff branch instead of re-anchoring inside the anti-crossing.
+                seed = branch_seed_from_track(scout_track)
+                zloc = locate_resonances(zdf, cfg, seed=seed)[(g["geometry_group"], na)]
                 out.append(ScoutResult(
                     geometry_group=g["geometry_group"], na=na, status="resolved",
                     resonance_lam=zloc.resonance_lam, cl_db_per_m=zloc.cl_db_per_m,

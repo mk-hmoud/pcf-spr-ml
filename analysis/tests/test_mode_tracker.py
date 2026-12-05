@@ -14,7 +14,9 @@ import pandas as pd
 import pytest
 
 from analysis.mode_tracker import (
+    BranchSeed,
     TrackerConfig,
+    branch_seed_from_track,
     confinement_loss_db_per_cm,
     confinement_loss_db_per_m,
     track_dataset,
@@ -220,6 +222,27 @@ def test_picker_rejects_single_point_spike():
     assert res.pos != 2
 
 
+def test_picker_finds_broad_peak_with_high_red_tail():
+    """Asymmetric SPR peak: steep blue rise, high slowly-decaying red-tail.
+
+    Reproduces the live-scout shape (g01, n_a=1.33) that a symmetric-prominence
+    gate wrongly rejected as non-sensing: the loss climbs from ~540 to a genuine
+    ~69k peak, then decays only to ~61k at the window's red edge. scipy's
+    prominence (peak above the *higher*, red-side base) is ~8k -- under the bar --
+    but the peak rises ~68k above its blue-side baseline. The local-baseline gate
+    must keep it, as an interior, found resonance.
+    """
+    lams = np.array([1.1, 1.182, 1.264, 1.346, 1.427, 1.509,
+                     1.591, 1.673, 1.754, 1.836, 1.918, 2.0])
+    cl = np.array([541, 632, 1346, 3469, 11001, 38368,
+                   64399, 68971, 67474, 65116, 62875, 61140], float)
+    res = track_spectrum(_spectrum_from_cl(lams, cl), group_key=("g", 1.33)).resonance()
+    assert res.found
+    assert not res.at_edge
+    assert res.pos == 7                     # the 68971 dB/m sample at 1.673 um
+    assert res.prominence > 0.25 * (cl.max() - cl.min())
+
+
 def test_picker_centroid_accuracy_offcenter_peak():
     """Parabolic refinement recovers a peak between two samples."""
     lams = np.round(np.linspace(1.2, 1.8, 31), 4)
@@ -274,6 +297,60 @@ def test_picker_masks_branch_jump_point():
     res = tr.resonance()
     assert res.pos != 3                     # the masked spike is not chosen
     assert abs(res.pos - 10) <= 1
+
+
+# --------------------------------------------------------------------------- #
+# Branch seeding (continue a prior track through a window inside the crossing)
+# --------------------------------------------------------------------------- #
+def _crossing_window():
+    """A narrow sweep sitting entirely inside the anti-crossing: two hybrid
+    branches. The high-core_frac branch (B) is *low* loss here; the low-core_frac
+    branch (A) carries a loss peak. Max-core_frac anchoring locks B (wrong); a
+    seed continuing branch A must recover the high-loss peak."""
+    lams = np.round(np.linspace(1.60, 1.68, 9), 4)
+    i = np.arange(9)
+    neff_A = 1.412 - 0.0015 * i                     # lower n_eff, high loss
+    neff_B = 1.417 - 0.0010 * i                     # higher n_eff, low loss, core-like
+    cl_A = 2000 + 65000 * np.exp(-((i - 4) ** 2) / 4.0)   # the real resonance
+    cl_B = np.full(9, 1500.0)                              # flat, low
+    lam_m = lams * 1e-6
+    imag_A = cl_A / (8.686 * (2 * np.pi / lam_m))
+    imag_B = cl_B / (8.686 * (2 * np.pi / lam_m))
+    modes_per_lam = [[(neff_A[k], imag_A[k], 0.25),      # branch A: low core_frac
+                      (neff_B[k], imag_B[k], 0.70)]       # branch B: high core_frac
+                     for k in range(9)]
+    return _build_rows(lams, modes_per_lam), lams
+
+
+def test_unseeded_zoom_anchors_wrong_branch_inside_crossing():
+    """Documents the bug: inside the crossing, max-core_frac locks the low-loss
+    hybrid, so the real high-loss resonance is missed."""
+    spec, lams = _crossing_window()
+    res = track_spectrum(spec, group_key=("g", 1.33)).resonance()
+    assert res.cl_db_per_m < 5000            # tracked the flat low-loss branch B
+
+
+def test_seed_recovers_high_loss_branch():
+    """A seed continuing branch A (lower n_eff) makes the zoom track it and find
+    the real resonance, regardless of core_frac."""
+    spec, lams = _crossing_window()
+    # Prior (wider) branch sampled bluer than the window, on branch A (~1.412).
+    seed = BranchSeed(anchor_lam=1.60,
+                      lam=np.array([1.50, 1.55, 1.60]),
+                      neff=np.array([1.4165, 1.4140, 1.4120]))
+    res = track_spectrum(spec, group_key=("g", 1.33), seed=seed).resonance()
+    assert res.found
+    assert res.cl_db_per_m > 50000           # the real high-loss peak on branch A
+    assert abs(res.pos - 4) <= 1             # centred on the resonance
+
+
+def test_branch_seed_from_track_roundtrip():
+    """A seed built from a track carries that track's branch and clean anchor."""
+    spec, lams, core_neff, cross = _anticrossing_spectrum()
+    tr = track_spectrum(spec, group_key=("g", 1.33))
+    seed = branch_seed_from_track(tr)
+    assert seed.anchor_lam == pytest.approx(float(tr.lam[tr.anchor_pos]))
+    np.testing.assert_allclose(seed.neff, tr.neff_real)
 
 
 # --------------------------------------------------------------------------- #

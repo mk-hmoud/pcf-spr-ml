@@ -107,9 +107,14 @@ class TrackerConfig:
 
     # --- resonance picker (find_resonance) ---------------------------------- #
     # A candidate loss peak must rise at least this fraction of the spectrum's
-    # (max - min) CL above its surrounding baseline to count as a resonance.
-    # Kills low, flat ripples; does NOT kill a tall single-point spike (that is
-    # the width gate's job).
+    # (max - min) CL above its *deepest* adjacent valley (the best of its two
+    # sides) to count as a resonance. Measuring against the deeper side, not the
+    # higher one, is deliberate: an SPR resonance is asymmetric -- it climbs
+    # steeply from near-zero on the blue side but leaves a high, slowly decaying
+    # red-tail, so a window that stops on that tail would otherwise under-rate a
+    # perfectly genuine peak (scipy's symmetric prominence sees only the small
+    # rise above the red plateau). Kills low, flat ripples; does NOT kill a tall
+    # single-point spike (that is the width/shoulder gates' job).
     resonance_min_prominence_frac: float = 0.25
     # Minimum peak width in samples (at half-prominence). A soft floor: at this
     # coarse step a 1-sample feature measures ~1.0 whether real or a spike, so
@@ -164,6 +169,36 @@ class SpectrumTrack:
 
 
 # --------------------------------------------------------------------------- #
+# Branch seed (continue a prior track into a new, narrower sweep)
+# --------------------------------------------------------------------------- #
+@dataclass
+class BranchSeed:
+    """A hint that anchors a new track onto an already-known n_eff branch.
+
+    Right at the SPR anti-crossing the core power splits across several hybrid
+    eigenmodes, so the globally-most-core-like mode is not reliably the
+    physically-continuous core branch -- a sweep whose whole grid sits inside the
+    anti-crossing (e.g. a fine zoom centred on the resonance) can anchor on the
+    wrong hybrid. A ``BranchSeed`` carries a prior (coarser, wider) track's
+    n_eff(lambda) branch; the new track anchors at the sweep point nearest
+    ``anchor_lam`` on the mode whose n_eff continues that branch, rather than on
+    max core_frac. ``lam`` must be ascending (for interpolation)."""
+
+    anchor_lam: float        # lambda of the prior track's clean (max core_frac) anchor
+    lam: np.ndarray          # the prior branch's lambda grid (ascending)
+    neff: np.ndarray         # the prior branch's Re(n_eff)
+
+
+def branch_seed_from_track(tr: "SpectrumTrack") -> "BranchSeed":
+    """Build a seed from a completed track: its branch and its clean anchor."""
+    return BranchSeed(
+        anchor_lam=float(tr.lam[tr.anchor_pos]),
+        lam=np.asarray(tr.lam, dtype=float),
+        neff=np.asarray(tr.neff_real, dtype=float),
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Prediction + single-step choice
 # --------------------------------------------------------------------------- #
 def _predict_neff(hist_lam: list[float], hist_neff: list[float], next_lam: float, order: int) -> float:
@@ -200,23 +235,37 @@ def _choose(modes: pd.DataFrame, predicted: float, cfg: TrackerConfig) -> tuple[
 # --------------------------------------------------------------------------- #
 # Track one spectrum
 # --------------------------------------------------------------------------- #
-def track_spectrum(spec: pd.DataFrame, cfg: TrackerConfig = TrackerConfig(), group_key: tuple = ()) -> SpectrumTrack:
+def track_spectrum(spec: pd.DataFrame, cfg: TrackerConfig = TrackerConfig(),
+                   group_key: tuple = (), seed: "BranchSeed" = None) -> SpectrumTrack:
     """Track the fundamental core mode across one (geometry, n_a) spectrum.
 
     ``spec`` holds every eigenmode for one spectrum: rows keyed by
-    (lambda, mode_index). Anchors on the globally most-core-like point and walks
-    outward in both directions by n_eff continuity.
+    (lambda, mode_index). Walks outward in both directions by n_eff continuity
+    from an anchor. The anchor is normally the globally most-core-like point;
+    when a ``seed`` is given (continuing a prior, wider track into this sweep) it
+    is instead the sweep point nearest ``seed.anchor_lam``, on the mode whose
+    n_eff continues the seeded branch -- which keeps a fine zoom that sits
+    entirely inside the anti-crossing on the same branch the scout already found.
     """
     lams = np.sort(spec[cfg.lam_col].unique())
     if len(lams) == 0:
         raise ValueError(f"empty spectrum for group {group_key}")
     by_lam = {lam: spec[spec[cfg.lam_col] == lam] for lam in lams}
 
-    # Anchor = globally highest core_frac row.
-    anchor_lam_val = spec.loc[spec[cfg.core_frac_col].idxmax(), cfg.lam_col]
-    anchor_pos = int(np.searchsorted(lams, anchor_lam_val))
-    anchor_modes = by_lam[lams[anchor_pos]]
-    anchor_iloc = int(np.argmax(anchor_modes[cfg.core_frac_col].to_numpy()))
+    if seed is not None:
+        # Anchor where the seeded branch is cleanest (nearest its anchor lambda),
+        # on the mode whose n_eff continues that branch here.
+        anchor_pos = int(np.argmin(np.abs(lams - seed.anchor_lam)))
+        anchor_modes = by_lam[lams[anchor_pos]]
+        neff_target = float(np.interp(float(lams[anchor_pos]), seed.lam, seed.neff))
+        neff_here = anchor_modes[cfg.neff_real_col].to_numpy(dtype=float)
+        anchor_iloc = int(np.argmin(np.abs(neff_here - neff_target)))
+    else:
+        # Anchor = globally highest core_frac row.
+        anchor_lam_val = spec.loc[spec[cfg.core_frac_col].idxmax(), cfg.lam_col]
+        anchor_pos = int(np.searchsorted(lams, anchor_lam_val))
+        anchor_modes = by_lam[lams[anchor_pos]]
+        anchor_iloc = int(np.argmax(anchor_modes[cfg.core_frac_col].to_numpy()))
     seed_cf = float(anchor_modes[cfg.core_frac_col].to_numpy()[anchor_iloc])
 
     n = len(lams)
@@ -355,7 +404,7 @@ def find_resonance(track: SpectrumTrack, cfg: "TrackerConfig" = None) -> Resonan
     if len(peaks) == 0:
         # Monotonic to an edge, or flat -> resonance at/over the window edge.
         return _result(int(np.argmax(search)), found=False)
-    proms = peak_prominences(search, peaks)[0]
+    proms, lbases, rbases = peak_prominences(search, peaks)
     widths = peak_widths(search, peaks, rel_height=0.5)[0]
 
     # (2) Spike gates FIRST -- drop lone single-sample spikes before they can
@@ -367,28 +416,36 @@ def find_resonance(track: SpectrumTrack, cfg: "TrackerConfig" = None) -> Resonan
     shoulder = (nb - (search[peaks] - proms)) / np.where(proms > 0, proms, 1.0)
     keep = (widths >= cfg.resonance_min_width_pts) & \
            (shoulder >= cfg.resonance_min_shoulder_frac)
-    peaks, proms, widths = peaks[keep], proms[keep], widths[keep]
+    peaks, widths, lbases, rbases = peaks[keep], widths[keep], lbases[keep], rbases[keep]
     if len(peaks) == 0:
         return _result(int(np.argmax(search)), found=False)
 
-    # (3) Prominence gate, scaled to the surviving peaks (not the spike-inflated
-    # global max): a real resonance must stand clear of the baseline.
+    # (3) Prominence gate on the LOCAL (deepest-adjacent-valley) prominence:
+    # peak height above the *lower* of its two side-bases, not scipy's symmetric
+    # prominence (peak above the *higher* base). An SPR resonance climbs steeply
+    # from baseline on the blue side but trails a high red-tail; a window ending
+    # on that tail gives the symmetric prominence only the small red-side rise
+    # and wrongly rejects a huge, genuine peak. The one-sided rise captures the
+    # real feature, and ranking by it still selects the dominant resonance. The
+    # bar is scaled to the surviving peaks (not the spike-inflated raw max).
+    local_prom = search[peaks] - np.minimum(search[lbases], search[rbases])
     ref_range = float(search[peaks].max() - np.nanmin(search))
     min_prom = cfg.resonance_min_prominence_frac * ref_range
-    keep = proms >= min_prom
-    peaks, proms, widths = peaks[keep], proms[keep], widths[keep]
+    keep = local_prom >= min_prom
+    peaks, widths, local_prom = peaks[keep], widths[keep], local_prom[keep]
     if len(peaks) == 0:
         return _result(int(np.argmax(search)), found=False)
 
-    best = int(np.argmax(proms))               # dominant qualifying peak
+    best = int(np.argmax(local_prom))          # dominant qualifying peak
     return _result(int(peaks[best]), found=True,
-                   prom=proms[best], width=widths[best], n_peaks=len(peaks))
+                   prom=local_prom[best], width=widths[best], n_peaks=len(peaks))
 
 
 # --------------------------------------------------------------------------- #
 # Whole-dataset driver
 # --------------------------------------------------------------------------- #
-def track_dataset(df: pd.DataFrame, cfg: TrackerConfig = TrackerConfig()):
+def track_dataset(df: pd.DataFrame, cfg: TrackerConfig = TrackerConfig(),
+                  seed: "BranchSeed" = None):
     """Track every spectrum in a flattened dataset.
 
     Returns ``(annotated_df, tracks, spectrum_summary, sensitivity_summary)``:
@@ -411,9 +468,12 @@ def track_dataset(df: pd.DataFrame, cfg: TrackerConfig = TrackerConfig()):
     track_residual = pd.Series(np.nan, index=df.index)
     spec_rows = []
 
+    # A ``seed`` continues a prior branch and is meant for a single-spectrum
+    # sweep (the zoom): it is applied to every group here, so only pass one when
+    # ``df`` holds one spectrum.
     for key, spec in df.groupby(list(cfg.group_cols), sort=True):
         key = key if isinstance(key, tuple) else (key,)
-        tr = track_spectrum(spec, cfg, group_key=key)
+        tr = track_spectrum(spec, cfg, group_key=key, seed=seed)
         tracks[key] = tr
         is_core.loc[tr.row_index] = True
         track_residual.loc[tr.row_index] = tr.residual
