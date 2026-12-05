@@ -230,7 +230,70 @@ HASSANI_SKOROBOGATIY_2006 = ReferenceDevice(
     expected_sensitivity_nm_per_riu=None,       # PENDING
 )
 
-REFERENCES = {d.name: d for d in (HASSANI_SKOROBOGATIY_2006,)}
+# Malakar et al. 2025 -- an open-access (arXiv) single-core circular-lattice
+# PCF-SPR multi-cancer sensor, chosen as the end-to-end engine benchmark because
+# its full text is fetchable AND it reuses the SAME materials we already validated:
+# silica = Malitson, and gold = the identical Drude-Lorentz model in
+# model.tier1_builder._MATERIAL_CONSTANTS. So reproducing it exercises only the
+# *geometry build* + *long-lambda regime* + *mode tracking* end of the pipeline.
+#
+# CAVEATS (this is an APPROXIMATE device reproduction, not an exact one):
+#   * the U-shaped analyte channel is only schematic in Fig. 1(a); its exact
+#     topology / depth / which holes are omitted is not given numerically;
+#   * the V2O5 adhesion-layer index (Cauchy n = A + B/lam^2 + C/lam^4) is NOT
+#     printed in the paper (it cites Atuchin et al. 2014) -- PENDING sourcing;
+#   * the paper is internally inconsistent (Table I geometry 5.7/2.3/37 nm vs the
+#     optimized results geometry 6.0/2.5/40 nm). We use the optimized set, which
+#     produces the headline numbers.
+# Hence lam_tol_um is set generously: the bar is "resonance in the right regime,
+# monotonic red-shift with n_a, right-order sensitivity", not a 20 nm match.
+#
+# The per-RI resonance wavelengths are read from Fig. 2; they are self-consistent
+# with the Table II paired sensitivities (skin 15,000; blood 53,571; adrenal
+# 98,214 nm/RIU). The headline-sensitivity check is left OFF (expected_* None)
+# because validate() computes sensitivity across adjacent *sorted* RIs, a
+# different pairing than the paper's (normal,cancer)-per-tissue; the per-RI
+# resonance table is the primary comparison and the paired sensitivities are
+# checked separately.
+SINGLE_CORE_MALAKAR_2025 = ReferenceDevice(
+    name="Malakar et al. 2025 (single-core circular-lattice PCF-SPR, multi-cancer)",
+    citation=("T. Malakar, M. N. N. Amina, N. S. Lalin, Z. T. Nijhum, 'Optimized "
+              "Single-Core PCF-Based SPR Biosensor for High-Performance Early-Stage "
+              "Multi-Cancer Detection,' arXiv:2510.17283v3 (2026)."),
+    # 6 cell RIs (ascending); tissue pairs: skin (1.360 normal, 1.380 basal),
+    # blood (1.376 normal, 1.390 Jurkat), adrenal (1.381 normal, 1.395 PC12).
+    analyte_ri=(1.360, 1.376, 1.380, 1.381, 1.390, 1.395),
+    lambda_range_um=(1.5, 4.0),            # resonances span 1.925-3.775 um (Fig. 2)
+    geometry={
+        "lattice": "circular, 2 concentric rings of uniform air holes",
+        "core": "solid silica, no central hole",
+        "pitch_um": 6.0,                   # optimized (Table V); Table I lists 5.7
+        "hole_radius_um": 2.5,             # optimized (Table III); Table I lists 2.3
+        "cladding_radius_um": 33.0,
+        "pml_um": 9.0,
+        "analyte_channel": ("U-shaped microchannel from the top, 6 um opening, formed "
+                            "by omitting inner/second-ring holes; topology from Fig.1(a) "
+                            "schematic only -- APPROXIMATE"),
+        "gold_thickness_nm": 40.0,         # optimized (Table VII); Table I lists 37
+        "gold_location": "lining the outer surface of the U-shaped analyte channel",
+        "v2o5_thickness_nm": 15.0,         # adhesion layer beneath the gold
+    },
+    materials={
+        "silica": "Sellmeier/Malitson (identical to our validated model)",
+        "gold": ("Drude-Lorentz, identical to our validated model "
+                 "(einf=5.9673, De=1.09, wD/2pi=2113.6THz, gD/2pi=15.92THz, "
+                 "OmgL/2pi=650.07THz, GL/2pi=104.86THz)"),
+        "v2o5": ("Cauchy n = A + B/lam^2 + C/lam^4; A,B,C NOT printed in the paper "
+                 "(cites Atuchin et al. 2014) -- PENDING / to be sourced"),
+        "analyte": "n = cell RI (real, dispersionless)",
+    },
+    expected_resonance_um=(1.925, 2.100, 2.225, 2.400, 2.850, 3.775),   # Fig. 2
+    expected_sensitivity_nm_per_riu=None,  # see note above (pairing mismatch)
+    lam_tol_um=0.15,                       # approximate reproduction -> generous
+)
+
+REFERENCES = {d.name: d
+              for d in (SINGLE_CORE_MALAKAR_2025, HASSANI_SKOROBOGATIY_2006)}
 
 
 # --------------------------------------------------------------------------- #
@@ -243,7 +306,8 @@ def _main(argv=None):
         description="Validate a device's swept data against a published PCF-SPR paper.")
     p.add_argument("--data", required=True,
                    help="flattened all-modes CSV for ONE device swept over its analyte RIs")
-    p.add_argument("--reference", default="Hassani & Skorobogatiy 2006 (MOF-SPR, enhanced microfluidics)",
+    p.add_argument("--reference",
+                   default="Malakar et al. 2025 (single-core circular-lattice PCF-SPR, multi-cancer)",
                    help="reference device name (see benchmark.REFERENCES)")
     args = p.parse_args(argv)
 
