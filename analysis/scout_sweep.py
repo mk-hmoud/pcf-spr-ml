@@ -88,6 +88,12 @@ class Action(str, Enum):
     NON_SENSING = "non_sensing"     # no prominent peak in the window
 
 
+# A resolved resonance can still be rejected after the fact by the cross-n_a
+# validity gate (see run_two_stage): a peak that has collapsed relative to its
+# n_a family is re-labelled with this status, not a plan Action.
+WEAK_RESONANCE = "weak_resonance"
+
+
 # --------------------------------------------------------------------------- #
 # Grids and job specs
 # --------------------------------------------------------------------------- #
@@ -291,6 +297,7 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
         # Updated only from a cleanly-tracked scout, so a corrupted spectrum
         # (high continuity residual) cannot poison the rest of the family.
         na_seed = None
+        geom_results: list[ScoutResult] = []
         for na in na_sorted:
             window = scout_window(cfg)
             attempts = 0
@@ -314,14 +321,14 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
                 # n_eff branch instead of re-anchoring inside the anti-crossing.
                 seed = branch_seed_from_track(scout_track)
                 zloc = locate_resonances(zdf, cfg, seed=seed)[(g["geometry_group"], na)]
-                out.append(ScoutResult(
+                geom_results.append(ScoutResult(
                     geometry_group=g["geometry_group"], na=na, status="resolved",
                     resonance_lam=zloc.resonance_lam, cl_db_per_m=zloc.cl_db_per_m,
                     scout_lam=plan.center, attempts=attempts, zoom_window=zw,
                     n_peaks=zloc.n_peaks, reason="scout->zoom ok",
                 ))
             else:
-                out.append(ScoutResult(
+                geom_results.append(ScoutResult(
                     geometry_group=g["geometry_group"], na=na,
                     status=plan.action.value, scout_lam=loc.resonance_lam,
                     attempts=attempts, reason=plan.reason,
@@ -334,7 +341,34 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
             if scout_track is not None and \
                     scout_track.max_residual <= cfg.tracker.residual_warn:
                 na_seed = branch_seed_from_track(scout_track)
+
+        # Cross-n_a validity gate: re-label a resolved resonance that has
+        # collapsed relative to this geometry's brightest n_a (resonance out of
+        # band), now that the whole family is known.
+        _apply_family_cl_gate(geom_results, cfg)
+        out.extend(geom_results)
     return out
+
+
+def _apply_family_cl_gate(results: list[ScoutResult], cfg: ScoutConfig) -> None:
+    """Re-label resolved results whose peak CL has collapsed to a tiny fraction of
+    the geometry's brightest resonance -- the SPR peak has left the band and the
+    weak feature the picker returned is not a usable sensing resonance. Mutates
+    ``results`` in place; keeps the located wavelength/CL for the record."""
+    cls = [r.cl_db_per_m for r in results
+           if r.status == "resolved" and r.cl_db_per_m is not None]
+    if not cls:
+        return
+    fam_max = max(cls)
+    frac = cfg.tracker.resonance_min_family_cl_frac
+    if fam_max <= 0 or frac <= 0:
+        return
+    thr = frac * fam_max
+    for r in results:
+        if r.status == "resolved" and r.cl_db_per_m is not None and r.cl_db_per_m < thr:
+            r.status = WEAK_RESONANCE
+            r.reason = (f"peak CL {r.cl_db_per_m:.0f} < {frac:.0%} of family max "
+                        f"{fam_max:.0f} dB/m (resonance out of band)")
 
 
 def results_frame(results: list[ScoutResult]) -> pd.DataFrame:

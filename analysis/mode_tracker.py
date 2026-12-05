@@ -129,6 +129,16 @@ class TrackerConfig:
     # Exclude branch-jump points (track residual > residual_warn) from the peak
     # search, so a spurious high-loss value on a wrong branch cannot be picked.
     resonance_mask_branch_jumps: bool = True
+    # Resonance-validity gate (cross-n_a). A resolved resonance whose peak CL is
+    # below this fraction of the brightest resonance in its (geometry) n_a family
+    # is treated as "out of band": the SPR peak has collapsed / left the swept
+    # window and the weak feature the picker returned is not a usable sensing
+    # resonance. Family-*relative*, not absolute, so it spares genuinely weak but
+    # present resonances (whole low-CL geometries) while catching a peak that has
+    # essentially vanished next to its siblings (e.g. 2.7k dB/m beside 148k).
+    # Deliberately conservative -- it flags only clear collapses, not every
+    # weakening; a real-but-anomalous (e.g. blue-shifted) peak stays, for review.
+    resonance_min_family_cl_frac: float = 0.05
 
 
 # --------------------------------------------------------------------------- #
@@ -519,6 +529,14 @@ def _sensitivity_summary(spectrum_summary: pd.DataFrame, cfg: TrackerConfig) -> 
             else np.ones(len(na), dtype=bool)
         multi = bool((g["resonance_n_peaks"].to_numpy() > 1).any()) \
             if "resonance_n_peaks" in g else False
+        # Resonance-validity gate: a peak that has collapsed to a tiny fraction of
+        # the family's brightest resonance is "out of band" (the SPR peak has left
+        # the window / decoupled) -- not a usable sensing point.
+        cl = g["resonance_cl_db_per_m"].to_numpy(dtype=float) \
+            if "resonance_cl_db_per_m" in g else np.full(len(na), np.nan)
+        fam_max = np.nanmax(cl) if np.isfinite(cl).any() else 0.0
+        out_of_band = (cl < cfg.resonance_min_family_cl_frac * fam_max) \
+            if fam_max > 0 else np.zeros(len(na), dtype=bool)
         # Piecewise sensitivity in nm/RIU (lambda is microns -> nm = *1000).
         sens = np.diff(lam) * 1000.0 / np.diff(na) if len(na) > 1 else np.array([])
         any_negative = bool(np.any(sens < 0)) if sens.size else False
@@ -528,14 +546,17 @@ def _sensitivity_summary(spectrum_summary: pd.DataFrame, cfg: TrackerConfig) -> 
             "resonance_lam": list(np.round(lam, 4)),
             "resonance_at_edge": list(edge),
             "resonance_found": list(found),
+            "resonance_out_of_band": list(out_of_band),
             "multi_peak": multi,
             "sensitivity_nm_per_riu": list(np.round(sens, 1)),
             "monotonic_redshift": not any_negative,
             # Trustworthy only if every n_a resonance was actually found (a
-            # prominent, wide peak -- not a fallback), the red-shift is monotonic,
-            # and no endpoint sat at the swept-window edge (edge => out of window).
+            # prominent, wide peak -- not a fallback), none collapsed out of band,
+            # the red-shift is monotonic, and no endpoint sat at the swept-window
+            # edge (edge => out of window).
             "sensitivity_trustworthy": (not any_negative) and (not edge.any())
-                                       and bool(found.all()),
+                                       and bool(found.all())
+                                       and (not bool(out_of_band.any())),
         })
     return pd.DataFrame(rows)
 

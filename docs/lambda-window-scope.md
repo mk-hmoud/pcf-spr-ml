@@ -268,17 +268,29 @@ switching / storing the fundamental during a sweep).
       anchor it was already choosing). Kept because it is correct infrastructure for
       the scale-up (hundreds of geometries, where scout branch hops across n_a are
       likely) and composes with the zoom seed.
-- [ ] **Resonance-validity gate (the real residual issue).** With both seeds in,
+- [x] **Resonance-validity gate (cross-n_a CL magnitude).** With both seeds in,
       the across-n_a non-monotonicity that remains is **physics, not tracking**: for
       several geometries the strong SPR resonance is present and red-shifts cleanly
       at n_a=1.33→1.36 (70–150k dB/m) but **collapses 5–50× and leaves the [1.1,2.0]
       µm band at n_a=1.39**, where only a weak blue feature survives (g07: 20k@1.43;
       g08: ~2.7k flat + a rejected 299k spike; g11: 18k@1.35 — vs 70–150k at the
-      lower n_a). The picker then reports that weak bump as "the resonance", which
-      reads as a spurious blue-shift. Fix: reject a peak whose CL is far below the
-      geometry's n_a-family maximum (a cross-n_a magnitude check) and label it
-      "resonance left the band" rather than a resonance. This is distinct from the
-      window/seed work and needs the advisor's read on the high-n_a decoupling.
+      lower n_a). **Shipped:** `TrackerConfig.resonance_min_family_cl_frac` (default
+      0.05); `scout_sweep._apply_family_cl_gate` re-labels a resolved resonance
+      whose peak CL is below that fraction of the geometry's brightest n_a as
+      `weak_resonance` (status `WEAK_RESONANCE`, wavelength kept for the record),
+      and the offline tracker's per-geometry QC adds `resonance_out_of_band` and
+      folds it into `sensitivity_trustworthy`. **Deliberately conservative** — on
+      the pilot it fires on exactly one point, g08/1.39 (2759 dB/m = 2% of its 130k
+      family max), the one unambiguous collapse; it does NOT touch the genuinely
+      weak-but-real resonances (g00/1.39 ≈ 4.5k, g06/1.39 ≈ 0.8k, both monotonic) or
+      the real-but-anomalous blue-shifted peaks (g07/1.39, g11/1.39), which are left
+      for the advisor. Pilot status after the gate: 31 resolved, 2 non_sensing, 2
+      out_of_range, 1 weak_resonance (`data/scout/scout_results.csv`). A peak that
+      is real but anomalous (blue-shift with n_a) is a physics question, not a thing
+      to gate away — hence the low 5% floor. Tests:
+      `test_family_gate_relabels_collapsed_resonance`,
+      `test_family_gate_spares_a_uniformly_weak_geometry`,
+      `test_sensitivity_flags_out_of_band_collapse`.
 - [ ] Device-level validation (task after this): reproduce Yaşlı 2021 with the
       adaptive sweep.
 

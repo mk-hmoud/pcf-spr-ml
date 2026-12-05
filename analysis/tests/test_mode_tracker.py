@@ -402,6 +402,27 @@ def test_sensitivity_flags_nonmonotonic():
     assert any(s < 0 for s in row.sensitivity_nm_per_riu)
 
 
+def test_sensitivity_flags_out_of_band_collapse():
+    """A geometry whose resonance collapses at one n_a (CL far below the family
+    max) is flagged out-of-band and is not trustworthy, even if monotonic."""
+    lams = np.round(np.linspace(1.2, 1.8, 21), 4)
+    core = np.linspace(1.45, 1.42, 21)
+    frames = []
+    for na, peak, amp in zip((1.33, 1.36, 1.39), (1.40, 1.50, 1.60),
+                             (60000.0, 60000.0, 600.0)):     # 1.39 collapses
+        cl = 300 + amp * np.exp(-((lams - peak) ** 2) / (2 * 0.04 ** 2))
+        imag = cl / (8.686 * (2 * np.pi / (lams * 1e-6)))
+        for i, l in enumerate(lams):
+            frames.append(dict(geometry_group="g", na=na, sweep_value=l,
+                               mode_index=0, neff_real=core[i],
+                               neff_imag=imag[i], core_frac=0.9))
+    _, _, _, sens = track_dataset(pd.DataFrame(frames))
+    row = sens.iloc[0]
+    assert row.resonance_out_of_band == [False, False, True]
+    assert row.monotonic_redshift            # wavelengths still red-shift
+    assert not row.sensitivity_trustworthy   # ...but the collapse makes it untrustworthy
+
+
 def test_missing_column_raises():
     df = pd.DataFrame({"geometry_group": ["g"], "na": [1.33], "sweep_value": [1.2]})
     with pytest.raises(KeyError):

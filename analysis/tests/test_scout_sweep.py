@@ -11,7 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from analysis.mode_tracker import TrackerConfig
 from analysis.scout_sweep import (
+    WEAK_RESONANCE,
     Action,
     Located,
     ScoutConfig,
@@ -266,6 +268,60 @@ def test_cross_na_seeding_is_order_independent_of_input_list():
     res = run_two_stage([GEOM], [1.39, 1.33, 1.36], _make_decoy_solver(), cfg)
     by_na = {round(r.na, 2): r for r in res}
     assert all(by_na[na].status == "resolved" for na in (1.33, 1.36, 1.39))
+
+
+def _make_var_solver(res_by_na, strength_by_na, sigma=0.05, baseline=1000.0):
+    """A solve_fn whose resonance wavelength and strength vary per n_a."""
+    def solve(jobs):
+        rows = []
+        for job in jobs:
+            gg = job["geometry_group"]
+            na = round(float(job["params"]["na"]), 2)
+            lams = np.array([float(s.split("[")[0]) for s in job["params"]["l"]])
+            cl = baseline + strength_by_na[na] * np.exp(
+                -((lams - res_by_na[na]) ** 2) / (2 * sigma ** 2))
+            imag = cl / (8.686 * (2 * np.pi / (lams * 1e-6)))
+            neff = np.linspace(1.45, 1.42, len(lams))
+            for i, lam in enumerate(lams):
+                rows.append(dict(geometry_group=gg, na=na, sweep_value=lam,
+                                 mode_index=0, neff_real=neff[i],
+                                 neff_imag=imag[i], core_frac=0.9))
+        return pd.DataFrame(rows)
+    return solve
+
+
+def test_family_gate_relabels_collapsed_resonance():
+    """A n_a whose resonance has collapsed (CL far below the family max) is
+    re-labelled out-of-band, while the strong n_a stay resolved."""
+    cfg = ScoutConfig()
+    solver = _make_var_solver(res_by_na={1.33: 1.4, 1.36: 1.5, 1.39: 1.6},
+                              strength_by_na={1.33: 60000, 1.36: 60000, 1.39: 400})
+    res = run_two_stage([GEOM], [1.33, 1.36, 1.39], solver, cfg)
+    by_na = {round(r.na, 2): r for r in res}
+    assert by_na[1.33].status == "resolved"
+    assert by_na[1.36].status == "resolved"
+    assert by_na[1.39].status == WEAK_RESONANCE
+    assert "out of band" in by_na[1.39].reason
+    # The located wavelength/CL are kept for the record, not discarded.
+    assert by_na[1.39].resonance_lam is not None
+
+
+def test_family_gate_spares_a_uniformly_weak_geometry():
+    """If the whole family is weak (no bright sibling), nothing is gated -- the
+    gate is family-relative, not an absolute floor."""
+    cfg = ScoutConfig()
+    solver = _make_var_solver(res_by_na={1.33: 1.4, 1.36: 1.5, 1.39: 1.6},
+                              strength_by_na={1.33: 500, 1.36: 520, 1.39: 480})
+    res = run_two_stage([GEOM], [1.33, 1.36, 1.39], solver, cfg)
+    assert all(r.status == "resolved" for r in res)
+
+
+def test_family_gate_disabled_when_frac_zero():
+    cfg = ScoutConfig(tracker=TrackerConfig(resonance_min_family_cl_frac=0.0))
+    solver = _make_var_solver(res_by_na={1.33: 1.4, 1.36: 1.5, 1.39: 1.6},
+                              strength_by_na={1.33: 60000, 1.36: 60000, 1.39: 400})
+    res = run_two_stage([GEOM], [1.33, 1.36, 1.39], solver, cfg)
+    assert all(r.status == "resolved" for r in res)
 
 
 def test_results_frame_roundtrip():
