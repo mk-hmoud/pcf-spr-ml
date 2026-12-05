@@ -206,6 +206,68 @@ def test_two_stage_out_of_range_when_resonance_unreachable():
     assert res[0].status == Action.OUT_OF_RANGE.value
 
 
+def _make_decoy_solver():
+    """Engine with two branches. R is the real resonance: a loss peak that
+    red-shifts with n_a (1.40 -> 1.50 -> 1.60) on a lower-n_eff branch. D is a
+    decoy: higher n_eff, flat low loss, but *higher* core_frac -- and it only
+    appears for n_a > 1.33. So a standalone scout at n_a=1.36/1.39 anchors on D
+    (max core_frac) and sees no resonance; only a scout that continues the
+    n_a=1.33 R-branch stays on R."""
+    res_lam = {1.33: 1.40, 1.36: 1.50, 1.39: 1.60}
+
+    def solve(jobs):
+        rows = []
+        for job in jobs:
+            gg = job["geometry_group"]
+            na = round(float(job["params"]["na"]), 2)
+            lams = np.array([float(s.split("[")[0]) for s in job["params"]["l"]])
+            neff_R = 1.41 - 0.02 * (lams - 1.1)
+            cl_R = 1000 + 60000 * np.exp(-((lams - res_lam[na]) ** 2) / (2 * 0.06 ** 2))
+            imag_R = cl_R / (8.686 * (2 * np.pi / (lams * 1e-6)))
+            for i, lam in enumerate(lams):
+                rows.append(dict(geometry_group=gg, na=float(na), sweep_value=lam,
+                                 mode_index=0, neff_real=neff_R[i],
+                                 neff_imag=imag_R[i], core_frac=0.35))
+                if na > 1.33:                      # decoy present only at higher n_a
+                    neff_D = 1.46 - 0.005 * (lam - 1.1)
+                    imag_D = 1500.0 / (8.686 * (2 * np.pi / (lam * 1e-6)))
+                    rows.append(dict(geometry_group=gg, na=float(na), sweep_value=lam,
+                                     mode_index=1, neff_real=neff_D,
+                                     neff_imag=imag_D, core_frac=0.80))
+        return pd.DataFrame(rows)
+    return solve
+
+
+def test_single_na_scout_is_captured_by_the_decoy():
+    """Baseline: with no prior branch, the n_a=1.36 scout anchors on the decoy
+    (max core_frac) and finds no resonance."""
+    cfg = ScoutConfig()
+    res = run_two_stage([GEOM], [1.36], _make_decoy_solver(), cfg)
+    assert res[0].status != "resolved"
+
+
+def test_cross_na_seeding_holds_one_branch_across_the_family():
+    """Running the whole n_a family, each n_a continues the previous n_a's branch,
+    so all three resolve on R and the resonance red-shifts monotonically -- even
+    though the decoy would capture 1.36 and 1.39 on their own."""
+    cfg = ScoutConfig()
+    res = run_two_stage([GEOM], [1.33, 1.36, 1.39], _make_decoy_solver(), cfg)
+    by_na = {round(r.na, 2): r for r in res}
+    assert all(by_na[na].status == "resolved" for na in (1.33, 1.36, 1.39))
+    lams = [by_na[na].resonance_lam for na in (1.33, 1.36, 1.39)]
+    assert lams[0] < lams[1] < lams[2]                 # monotonic red-shift
+    assert lams[0] == pytest.approx(1.40, abs=0.03)
+    assert lams[2] == pytest.approx(1.60, abs=0.03)
+
+
+def test_cross_na_seeding_is_order_independent_of_input_list():
+    """n_a values are processed ascending regardless of input order."""
+    cfg = ScoutConfig()
+    res = run_two_stage([GEOM], [1.39, 1.33, 1.36], _make_decoy_solver(), cfg)
+    by_na = {round(r.na, 2): r for r in res}
+    assert all(by_na[na].status == "resolved" for na in (1.33, 1.36, 1.39))
+
+
 def test_results_frame_roundtrip():
     cfg = ScoutConfig()
     res = run_two_stage([GEOM], [1.33, 1.36], _make_solver(1.5), cfg)

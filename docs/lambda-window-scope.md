@@ -255,14 +255,30 @@ switching / storing the fundamental during a sweep).
       `scout_results_unseeded.csv`). The 2 residual fallbacks (g01/1.36, g04/1.33)
       are on the correct high-loss branch but peak at a zoom boundary → a zoom
       re-centre/widen refinement, not a branch error.
-- [ ] **Cross-na branch consistency (next).** With the zoom fixed, the across-na
-      non-monotonicity *persists on clean interior peaks* (e.g. g08: λ 1.586→1.614→
-      1.402 with CL collapsing 128k→57k→2.7k; g02: 1.536→1.604→1.533), so it is NOT
-      a zoom artifact. Each (geometry, n_a) is tracked independently, so different
-      n_a can settle on different hybrids at the crossing. The same seeding idea
-      lifts one level: track n_a=1.33 first, then seed n_a=1.36 / 1.39 from the
-      previous n_a's branch, enforcing one physical branch across the whole n_a
-      family. Monotonic with all-clean zooms today: g00, g06, g10.
+- [x] **Cross-na branch consistency (shipped, but a no-op on this pilot).**
+      `run_two_stage` now processes a geometry's n_a ascending and seeds each n_a's
+      *scout* from the previous n_a's branch (`na_seed`, carried forward only from a
+      cleanly-tracked scout — `max_residual ≤ residual_warn`), enforcing one branch
+      across the n_a family. Tests: `test_cross_na_seeding_holds_one_branch_across_the_family`
+      (a decoy branch captures a standalone n_a scout, but the family run stays on
+      the resonance). **On the pilot it changed nothing**: replaying the seeded
+      orchestration against the 2nd run's solved jobs needed 0 new solves and gave
+      byte-identical results — because the scout, over the wide [1.1,2.0] µm window,
+      *already* tracks one physical branch across n_a (the seed only confirms the
+      anchor it was already choosing). Kept because it is correct infrastructure for
+      the scale-up (hundreds of geometries, where scout branch hops across n_a are
+      likely) and composes with the zoom seed.
+- [ ] **Resonance-validity gate (the real residual issue).** With both seeds in,
+      the across-n_a non-monotonicity that remains is **physics, not tracking**: for
+      several geometries the strong SPR resonance is present and red-shifts cleanly
+      at n_a=1.33→1.36 (70–150k dB/m) but **collapses 5–50× and leaves the [1.1,2.0]
+      µm band at n_a=1.39**, where only a weak blue feature survives (g07: 20k@1.43;
+      g08: ~2.7k flat + a rejected 299k spike; g11: 18k@1.35 — vs 70–150k at the
+      lower n_a). The picker then reports that weak bump as "the resonance", which
+      reads as a spurious blue-shift. Fix: reject a peak whose CL is far below the
+      geometry's n_a-family maximum (a cross-n_a magnitude check) and label it
+      "resonance left the band" rather than a resonance. This is distinct from the
+      window/seed work and needs the advisor's read on the high-n_a decoupling.
 - [ ] Device-level validation (task after this): reproduce Yaşlı 2021 with the
       adaptive sweep.
 
@@ -280,3 +296,15 @@ resonance" always the CL peak on the branch that is core-like *off*-resonance
 be labelled as a second resonance? This only matters for geometries where a second
 branch carries comparable loss; the zoom-seeding fix above will show which (if any)
 those are.
+
+Second question, raised by the live runs: for several geometries (g07, g08, g11)
+the strong SPR resonance red-shifts cleanly from n_a=1.33 to 1.36 (peak CL 70–150k
+dB/m) but **collapses by 5–50× and disappears from the [1.1,2.0] µm band at
+n_a=1.39** — and the loss does *not* rise at the red edge, so it has not simply
+shifted past 2.0 µm; the coupling weakens and the in-band spectrum goes nearly flat
+(g08 n_a=1.39: ~2–2.7k dB/m across the window). Is this a real loss of SPR phase-
+matching at high analyte index (expected for these geometries), or an artefact to
+chase (a resonance gone too sharp for even the zoom grid, or a mode-character change
+as n_a² nears the cladding index)? The labelling hinges on it: those (geometry,
+n_a=1.39) points should likely be labelled "non-sensing / resonance out of band",
+not given the weak-bump wavelength the current picker returns.

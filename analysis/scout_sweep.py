@@ -279,16 +279,27 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
     cfg = cfg or ScoutConfig()
     out: list[ScoutResult] = []
 
+    # Ascending n_a: seed from low to high n_a, the physical red-shift direction,
+    # so the anchor (chosen off-resonance for the lower n_a) stays off-resonance
+    # for the next, where the branch is least ambiguous.
+    na_sorted = sorted(float(na) for na in na_values)
+
     for g in geometries:
-        for na in na_values:
-            na = float(na)
+        # The branch carried across this geometry's n_a family: each n_a's scout
+        # continues the previous n_a's branch, so the whole family stays on one
+        # physical mode through the anti-crossing (fixes cross-n_a hybrid hops).
+        # Updated only from a cleanly-tracked scout, so a corrupted spectrum
+        # (high continuity residual) cannot poison the rest of the family.
+        na_seed = None
+        for na in na_sorted:
             window = scout_window(cfg)
             attempts = 0
             plan = None
             scout_track = None
             while True:
                 df = solve_fn([sweep_job(g, na, scout_grid(cfg, window), cfg)])
-                loc, scout_track = track_and_locate(df, cfg)[(g["geometry_group"], na)]
+                loc, scout_track = track_and_locate(
+                    df, cfg, seed=na_seed)[(g["geometry_group"], na)]
                 attempts += 1
                 plan = plan_next(loc, window, cfg, retries_done=attempts - 1)
                 if plan.action is Action.RETRY:
@@ -315,6 +326,14 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
                     status=plan.action.value, scout_lam=loc.resonance_lam,
                     attempts=attempts, reason=plan.reason,
                 ))
+
+            # Carry this n_a's branch to the next, but only if it tracked cleanly
+            # (low continuity residual) -- a corrupted spectrum must not seed the
+            # rest of the family. Status is irrelevant: an out-of-range resonance
+            # still rode a valid off-resonance branch worth continuing.
+            if scout_track is not None and \
+                    scout_track.max_residual <= cfg.tracker.residual_warn:
+                na_seed = branch_seed_from_track(scout_track)
     return out
 
 
