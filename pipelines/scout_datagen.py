@@ -60,6 +60,69 @@ def pilot_geometries(n_geom: int = 12, seed: int = 42) -> list[dict]:
     return geoms
 
 
+# --------------------------------------------------------------------------- #
+# Crash-atomic per-geometry checkpoints
+#
+# A geometry is checkpointed as two shard files under ``<out>/checkpoints/``:
+#   <gg>.spectra.csv   (its uniform zoom spectra; absent if no n_a resolved)
+#   <gg>.results.csv   (its ScoutResult summary rows)  <- the COMMIT MARKER
+# Each shard is written to a ``.tmp`` sibling, fsync'd, then ``os.replace``'d into
+# place -- an atomic rename, so a shard is never half-written, whatever moment power
+# is cut. The results shard is written LAST, so a geometry counts as done iff its
+# results shard exists, and by then its spectra shard is already fully on disk. A
+# geometry interrupted mid-solve leaves no results shard -> it is redone, and its
+# spectra shard (if any) is overwritten wholesale, never appended -> no duplicates.
+# The monolithic scout_results.csv / spectra.csv are assembled from the shards (also
+# atomically); the shards are the source of truth and survive any interruption.
+# --------------------------------------------------------------------------- #
+def checkpoint_dir(out: str) -> str:
+    return os.path.join(out, "checkpoints")
+
+
+def _atomic_write_csv(df: pd.DataFrame, path: str) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="") as fh:
+        df.to_csv(fh, index=False)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)          # atomic on the same filesystem
+
+
+def write_geom_checkpoint(out: str, gg: str, results_df: pd.DataFrame,
+                          spectra_df: pd.DataFrame) -> None:
+    """Persist one geometry's checkpoint atomically: spectra first, results last."""
+    d = checkpoint_dir(out)
+    os.makedirs(d, exist_ok=True)
+    if spectra_df is not None and not spectra_df.empty:
+        _atomic_write_csv(spectra_df, os.path.join(d, gg + ".spectra.csv"))
+    _atomic_write_csv(results_df, os.path.join(d, gg + ".results.csv"))
+
+
+def done_geoms_from_checkpoints(out: str) -> set:
+    """Geometry_groups with a committed results shard (crash-safe resume set)."""
+    import glob
+    suf = ".results.csv"
+    return {os.path.basename(f)[:-len(suf)]
+            for f in glob.glob(os.path.join(checkpoint_dir(out), "*" + suf))}
+
+
+def assemble_outputs(out: str, res_path: str, spec_path: str) -> tuple:
+    """Concatenate all checkpoint shards into the monolithic CSVs (atomically).
+    Returns (n_result_rows, n_spectra_rows)."""
+    import glob
+    d = checkpoint_dir(out)
+    rfiles = sorted(glob.glob(os.path.join(d, "*.results.csv")))
+    sfiles = sorted(glob.glob(os.path.join(d, "*.spectra.csv")))
+    rframes = [pd.read_csv(f) for f in rfiles]
+    sframes = [pd.read_csv(f) for f in sfiles]
+    sframes = [s for s in sframes if not s.empty]
+    rdf = pd.concat(rframes, ignore_index=True) if rframes else pd.DataFrame()
+    _atomic_write_csv(rdf, res_path)
+    sdf = pd.concat(sframes, ignore_index=True) if sframes else pd.DataFrame()
+    _atomic_write_csv(sdf, spec_path)
+    return len(rdf), len(sdf)
+
+
 def make_simserver_solver(conn, model_key: str, outputs: dict, run_id: str = "run",
                           log=print):
     """Build a ``solve_fn(jobs) -> DataFrame`` backed by simserver.
@@ -150,38 +213,36 @@ def main(argv=None):
         res_path = os.path.join(args.out, "scout_results.csv")
         spec_path = os.path.join(args.out, "spectra.csv")
 
-        # RESUME: every geometry present in scout_results.csv was checkpointed whole
-        # by an earlier run (run_two_stage writes one geometry per on_geom_done call,
-        # after its family-CL gate) -> skip it. A geometry interrupted mid-family left
-        # no rows, so it is simply redone. Crash loss is bounded by one geometry.
-        done_geoms = set()
-        if os.path.exists(res_path):
-            prev = pd.read_csv(res_path)
-            done_geoms = set(prev["geometry_group"].unique())
+        # RESUME: a geometry with a committed results shard was checkpointed whole by
+        # an earlier run (one shard per on_geom_done call, after its family-CL gate)
+        # -> skip it. A geometry interrupted mid-family left no results shard, so it
+        # is simply redone. Crash loss is bounded by the one in-progress geometry, and
+        # the atomic shard writes mean no shard is ever half-written (see above).
+        done_geoms = done_geoms_from_checkpoints(args.out)
+        if done_geoms:
             log("resume: %d geometr%s already checkpointed -> skipping"
                 % (len(done_geoms), "y" if len(done_geoms) == 1 else "ies"))
 
         def checkpoint(gg, geom_results, geom_spectra):
-            rdf = results_frame(geom_results)
-            rdf.to_csv(res_path, mode="a", header=not os.path.exists(res_path),
-                       index=False)
-            if geom_spectra:
-                sdf = pd.concat(geom_spectra, ignore_index=True)
-                sdf.to_csv(spec_path, mode="a", header=not os.path.exists(spec_path),
-                           index=False)
+            spectra_df = (pd.concat(geom_spectra, ignore_index=True)
+                          if geom_spectra else pd.DataFrame())
+            write_geom_checkpoint(args.out, gg, results_frame(geom_results), spectra_df)
             n_r = sum(r.status == "resolved" for r in geom_results)
             log("  checkpoint %s: %d/%d n_a resolved, %d spectra rows"
-                % (gg, n_r, len(geom_results), sum(len(s) for s in geom_spectra)))
+                % (gg, n_r, len(geom_results), len(spectra_df)))
 
         t0 = time.time()
         run_two_stage(geoms, na_values, lambda jobs: solve(jobs, worker), cfg,
                       done_geoms=done_geoms, on_geom_done=checkpoint)
 
+        # Assemble the monolithic outputs from the (crash-safe) shards.
+        n_rows, n_spec = assemble_outputs(args.out, res_path, spec_path)
         final = pd.read_csv(res_path)
         n_res = int((final.status == "resolved").sum())
-        log("FINISHED: %d/%d (geom,na) resolved over %d geometries, %.0f min -> %s/{scout_results,spectra}.csv"
+        log("FINISHED: %d/%d (geom,na) resolved over %d geometries, %.0f min; "
+            "assembled %d result rows + %d spectra rows -> %s/{scout_results,spectra}.csv"
             % (n_res, len(final), final["geometry_group"].nunique(),
-               (time.time() - t0) / 60, args.out))
+               (time.time() - t0) / 60, n_rows, n_spec, args.out))
         log("DONE")
     except Exception:
         import traceback
