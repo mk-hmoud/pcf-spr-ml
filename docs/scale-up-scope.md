@@ -33,6 +33,23 @@ supports it with only a bounded rebuild cost, §9.1).
 
 Storage is trivial (~pairs × 31 λ × 8 modes rows; 200×5 ≈ 250k rows, a few MB CSV).
 
+**Revised for label A (measured 2026-12-06).** The uniform 51-pt zoom roughly doubles
+per-pair cost: scout 12 λ + zoom 51 λ = 63 λ-solves ⇒ **~180–240 s/pair** (verify run).
+So 100×5 ≈ 25–33 h, 200×5 ≈ 50–65 h. The first run is a **40 geom × 5 n_a shakedown
+(~11 h)** — real reusable data + a long-run/diverse-geometry stress test — then scale.
+
+## Decisions taken (2026-12-06)
+- **Spectrum label: A** (uniform dense re-sweep; n_zoom=51, ±0.25 µm).
+- **n_a grid: 5** — {1.33, 1.355, 1.38, 1.405, 1.43}.
+- **First run: 40-geom shakedown** (not 200) — the verify already validated
+  correctness end-to-end, so the shakedown now targets scale-stability at ~11 h;
+  audit, then scale to 200 → thousands.
+- **Mesh: hmax = p/10** (converged, see prerequisites).
+
+**Shakedown launched 2026-12-06 15:28** → `data/scout_shakedown/` (40 geom × 5 n_a,
+label A, PML model `tier1_hex_solidcore_pml.mph` rebuilt with hmax=p/10). Resumable
+via `scout.db`; `spectra.csv` + `scout_results.csv` written at completion.
+
 ## Open decisions (need a call before launch)
 1. **Spectrum label (central).** The adaptive scout+zoom *locates* the resonance but
    yields ~31 **non-uniform** λ points/pair. The surrogate predicts the loss
@@ -56,10 +73,13 @@ Storage is trivial (~pairs × 31 λ × 8 modes rows; 200×5 ≈ 250k rows, a few
   40 nm gold where the loss lives, regardless of bulk hmax — this also retroactively
   validates the earlier default-mesh runs. **Locked `hmax = p/10`** (converged with
   margin, ~35% fewer elements than p/15 → faster at scale).
-- **Full-spectra export.** `scout_datagen.py` writes only the resonance *summary*
-  (`scout_results.csv`); the per-λ all-modes spectra live in `scout.db`. Add a
-  combined flattened spectra CSV (the pilot's `pilot_dataset.csv` shape) as the
-  training artifact. Small.
+- **Full-spectra export — DONE (2026-12-06, commit 563a04d).** `scout_datagen.py`
+  now writes `spectra.csv` (all-modes flattened training data, pilot_dataset shape)
+  alongside `scout_results.csv`, via a non-breaking `collect_spectra` hook on
+  `run_two_stage`. **Label decision: option A (uniform)** — each resolved (geom,na)
+  stores its dense **uniform** zoom grid (CLI `--n-zoom` default 51, `--zoom-half-width`
+  default 0.25 µm); coarse scout grids are not exported, so spectra stay uniform.
+  Verified on 2 geom × 2 na (data/scout_verify): 4/4 resolved, 51 λ × 8 modes each.
 - *(minor, non-blocking)* the 2 tracking-artifact points (g05/g09@1.36) will recur
   occasionally at scale — the family-CL gate + branch seed flag them, acceptable;
   fold per-geometry windows into `run_provenance`.
