@@ -52,7 +52,8 @@ def test_scout_grid_shape_and_bounds():
 
 
 def test_zoom_window_centered_and_clamped():
-    cfg = ScoutConfig(zoom_half_width=0.15)
+    # Pin contract_max so this clamp test is independent of the model's l contract.
+    cfg = ScoutConfig(zoom_half_width=0.15, contract_max=2.0)
     assert zoom_window(1.5, cfg) == (1.35, 1.65)
     # Near the contract edge it clamps instead of running over.
     lo, hi = zoom_window(1.95, cfg)
@@ -192,7 +193,7 @@ def test_two_stage_retries_then_resolves_when_resonance_past_edge():
 
 
 def test_two_stage_non_sensing_when_flat():
-    cfg = ScoutConfig()
+    cfg = ScoutConfig(contract_max=2.0)   # fixed window, independent of the l contract
     # Flat spectrum (no peak): strength 0 -> constant loss.
     res = run_two_stage([GEOM], [1.33], _make_solver(1.5, strength=0.0), cfg)
     assert res[0].status == Action.NON_SENSING.value
@@ -243,7 +244,7 @@ def _make_decoy_solver():
 def test_single_na_scout_is_captured_by_the_decoy():
     """Baseline: with no prior branch, the n_a=1.36 scout anchors on the decoy
     (max core_frac) and finds no resonance."""
-    cfg = ScoutConfig()
+    cfg = ScoutConfig(contract_max=2.0)   # fixed window, independent of the l contract
     res = run_two_stage([GEOM], [1.36], _make_decoy_solver(), cfg)
     assert res[0].status != "resolved"
 

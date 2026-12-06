@@ -11,7 +11,7 @@ Design (photonics-designer docs/dataset-design.md §2, §4a, §9.3):
     gold ring (the SPR layer) and an analyte shell + PML outside it.
   - Continuous axes the server sweeps/sets, with ranges grounded in the E1
     device literature (§4a):
-        l   wavelength  [um]  0.5 .. 2.0   (the in-COMSOL sweep axis)
+        l   wavelength  [um]  0.5 .. 2.2   (the in-COMSOL sweep axis)
         na  analyte RI  [1]   1.30 .. 1.45
         p   pitch       [um]  1.8 .. 2.6   (build envelope >= canonical 2.0-2.5)
         dr  d/Lambda    [1]   0.35 .. 0.85 (build envelope >= canonical 0.4-0.8)
@@ -40,7 +40,7 @@ PHYSICS_TAG = "ewfd"  # COMSOL "Electromagnetic Waves, Frequency Domain" default
 # are the exact COMSOL Global Parameter names the builder defines, because the
 # server sets them via model.parameter(name, value).
 PARAMETERS: dict[str, dict] = {
-    "l":   {"unit": "um", "min": 0.5,  "max": 2.0,  "geometry": False},  # wavelength (sweep axis)
+    "l":   {"unit": "um", "min": 0.5,  "max": 2.2,  "geometry": False},  # wavelength (sweep axis; extended 2.0->2.2 um so large-pitch/thick-gold resonances fit, see docs/lambda-window-scope.md)
     "na":  {"unit": "1",  "min": 1.30, "max": 1.45, "geometry": False},  # analyte refractive index
     "p":   {"unit": "um", "min": 1.8,  "max": 2.6,  "geometry": True},   # lattice pitch Lambda
     "dr":  {"unit": "1",  "min": 0.35, "max": 0.85, "geometry": True},   # hole ratio d/Lambda

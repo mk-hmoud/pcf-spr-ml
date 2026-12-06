@@ -88,6 +88,9 @@ def main(argv=None):
     ap.add_argument("--out", default="data/scout", help="output directory")
     ap.add_argument("--cores", type=int, default=8)
     ap.add_argument("--n-geom", type=int, default=12)
+    ap.add_argument("--geoms", default=None,
+                    help="comma-separated geometry indices to run (default: all n-geom); "
+                         "e.g. '3,5,9' to re-run only those Sobol points")
     ap.add_argument("--na", default="1.33,1.36,1.39")
     args = ap.parse_args(argv)
 
@@ -111,6 +114,11 @@ def main(argv=None):
         q.register_model(conn, "tier1", args.mph, manifest)
 
         geoms = pilot_geometries(args.n_geom)
+        if args.geoms:
+            idxs = {int(x) for x in args.geoms.split(",")}
+            geoms = [g for i, g in enumerate(geoms) if i in idxs]
+            log("geometry subset: indices %s -> %d geometries"
+                % (sorted(idxs), len(geoms)))
         na_values = [float(x) for x in args.na.split(",")]
         cfg = ScoutConfig()
         log("scout config: %d geometries x %d na; scout %d pts [%g,%g] clamp [%g,%g], "

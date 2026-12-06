@@ -355,9 +355,19 @@ unchanged on the PML model; the picker/seeds/gate needed no adjustment._
 **Remaining after the re-run** (the task is otherwise built & tested):
 - [ ] Fold per-geometry windows into the **`run_provenance`** table (still only in
       `scout_results.csv`) — the one open infra checklist item above.
-- [ ] Decide the genuine **out-of-band** cases (resonance past the `l = 2.0 µm`
-      contract at high n_a): extend the contract (e.g. 2.2 µm) or label non-sensing.
-      Ties to advisor Q2 above.
+- [x] **Out-of-band cases — contract extended to `l` max = 2.2 µm** (`tier1.py`;
+      manifest-coverage test still green). Subset re-run of the 3 edge geometries
+      (`--geoms 3,5,9`, new flag in `scout_datagen.py`) → `data/scout_pml_ext/`:
+      **g03's whole family now resolves** (was 1 out-of-range + 1 non-sensing), so
+      the full-set tally is now **32 resolved / 2 out-of-range / 2 weak / 0
+      non-sensing** (from 30/3/2/1). TWO caveats: (a) **g05@1.36 and g09@1.36 stay
+      out-of-range even at 2.2 µm — a TRACKING artifact, not a contract problem**:
+      their 1.33/1.39 neighbors resolve at ~1.84 µm, so a 1.36 resonance past 2.2 µm
+      is implausible; a monotonic red-edge flank pins the picker to whatever the
+      window max is (it tracked 2.0→2.2). Extending further will not help — this is a
+      branch-seed/picker follow-up. (b) **g03 resolves but BLUE-shifts with n_a**
+      (2.015→1.841→1.345) — the known pathological small-pitch/thin-gold geometry;
+      resolved by the picker but physically anomalous → advisor Q (see below).
 - [ ] (optional) native mode-overlap tracking signal (deferred checklist item).
 - Then → **scale to hundreds of Sobol geometries** with this same infra.
 
