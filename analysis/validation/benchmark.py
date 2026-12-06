@@ -292,8 +292,70 @@ SINGLE_CORE_MALAKAR_2025 = ReferenceDevice(
     lam_tol_um=0.15,                       # approximate reproduction -> generous
 )
 
+# Li et al. 2018 -- the IDEAL end-to-end benchmark: a solid-core hexagonal PCF
+# with an EXTERNAL gold ring and the analyte outside it -- exactly our Tier-1
+# topology (model.tier1_builder: concentric silica -> gold ring -> analyte shell
+# + hex air holes) -- and its materials are byte-for-byte ours (silica Sellmeier
+# with the same B/lambda coefficients; gold Drude-Lorentz with the paper's
+# einf=5.967, De=1.09 == our einf=5.9673, De=1.09). So reproducing it exercises
+# the *geometry build + solve + mode-track + loss-pick* pipeline on a clean,
+# fully-specified, single-peak device in our validated visible/NIR silica+gold
+# regime -- no exotic layer, no schematic channel, no long-lambda extrapolation.
+#
+# Geometry (Fig. 1 + text): central air hole r0=0.2 um; first ring 6 holes
+# r1=0.4 um at radius d=2.0 um; second ring r2=0.6 um at radius d+Lambda=3.2 um
+# (12 hex positions with TWO opposite "vertex" holes omitted -> 10 holes);
+# gold t_g=35 nm on the external silica surface; analyte outside the gold.
+#
+# Results are a clean 10-point monotonic resonance curve (Fig. 8 / text):
+# n_a = 1.350..1.395 (step 0.005) -> lambda_res = 0.645..0.893 um. Headline
+# sensitivity: average 5500 nm/RIU over 1.350-1.395, max 11,000 nm/RIU over the
+# 1.390->1.395 pair. We check the per-RI resonance table (primary); the headline
+# sensitivity is LEFT OFF as a hard gate (expected_sensitivity None) because it is
+# strongly non-uniform (the curve steepens sharply toward 1.395, so adjacent-pair
+# S ranges ~2800 -> 11000 nm/RIU) -- the per-RI lambda match is the real test and
+# the sensitivity is reported/compared descriptively.
+#
+# The one geometry number the paper does not print is the silica outer radius
+# (where the gold sits); it is read from Fig. 1 as a thin margin beyond the second
+# ring. lam_tol_um is moderate (0.03 um) -- tighter than the approximate
+# single-core reproduction, looser than a perfect-geometry match, pending the
+# builder smoke test pinning the na=1.36 peak onto the paper's 0.674 um.
+LI_2018 = ReferenceDevice(
+    name="Li et al. 2018 (hex solid-core PCF-SPR, external gold)",
+    citation=("X. Li, S. Li, X. Yan, D. Sun, Z. Liu, T. Cheng, 'High Sensitivity "
+              "Photonic Crystal Fiber Refractive Index Sensor with Gold Coated "
+              "Externally Based on Surface Plasmon Resonance,' Micromachines 9(12), "
+              "640 (2018); DOI 10.3390/mi9120640."),
+    analyte_ri=(1.350, 1.355, 1.360, 1.365, 1.370,
+                1.375, 1.380, 1.385, 1.390, 1.395),
+    lambda_range_um=(0.60, 0.95),          # resonances span 0.645-0.893 um
+    geometry={
+        "lattice": "hexagonal, 2 rings of unequal-radius air holes + central hole",
+        "central_hole_radius_um": 0.2,
+        "ring1_radius_um": 0.4, "ring1_center_dist_um": 2.0, "ring1_holes": 6,
+        "ring2_radius_um": 0.6, "ring2_center_dist_um": 3.2,
+        "ring2_holes": "10 (12 hex positions, 2 opposite vertices omitted)",
+        "pitch_um": 1.2,                   # Lambda = ring1->ring2 spacing
+        "gold_thickness_nm": 35.0,
+        "gold_location": "external silica surface (concentric ring), analyte outside",
+        "silica_outer_radius_um": "~4.0 (read from Fig. 1; not printed)",
+    },
+    materials={
+        "silica": ("Sellmeier, B1=0.6961663 B2=0.4079426 B3=0.8974764, "
+                   "lam1=0.0684043 lam2=0.1162414 lam3=9.896161 um (our model)"),
+        "gold": ("Drude-Lorentz, einf=5.967 De=1.09 (== our einf=5.9673 De=1.09); "
+                 "standard Vial 2005 wD/gD/OmgL/GL (our _MATERIAL_CONSTANTS)"),
+        "analyte": "n = n_a (real, dispersionless)",
+    },
+    expected_resonance_um=(0.645, 0.659, 0.674, 0.691, 0.711,
+                           0.734, 0.762, 0.796, 0.838, 0.893),   # Fig. 8 / text
+    expected_sensitivity_nm_per_riu=None,  # strongly non-uniform; see note above
+    lam_tol_um=0.03,
+)
+
 REFERENCES = {d.name: d
-              for d in (SINGLE_CORE_MALAKAR_2025, HASSANI_SKOROBOGATIY_2006)}
+              for d in (LI_2018, SINGLE_CORE_MALAKAR_2025, HASSANI_SKOROBOGATIY_2006)}
 
 
 # --------------------------------------------------------------------------- #
@@ -307,7 +369,7 @@ def _main(argv=None):
     p.add_argument("--data", required=True,
                    help="flattened all-modes CSV for ONE device swept over its analyte RIs")
     p.add_argument("--reference",
-                   default="Malakar et al. 2025 (single-core circular-lattice PCF-SPR, multi-cancer)",
+                   default="Li et al. 2018 (hex solid-core PCF-SPR, external gold)",
                    help="reference device name (see benchmark.REFERENCES)")
     args = p.parse_args(argv)
 

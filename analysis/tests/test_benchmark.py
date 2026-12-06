@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from analysis.validation.benchmark import (
-    REFERENCES, SINGLE_CORE_MALAKAR_2025, ReferenceDevice, validate)
+    LI_2018, REFERENCES, SINGLE_CORE_MALAKAR_2025, ReferenceDevice, validate)
 
 
 def _device_df(name, na_to_lam, lam_range=(1.2, 1.9), n=61, sigma=0.03,
@@ -124,6 +124,34 @@ def test_validate_against_malakar_peaks_passes_within_generous_tol():
     assert rep.table["within"].all()
     assert rep.tracker_trustworthy
     assert rep.passed is True            # lam table matches; sensitivity check is off
+
+
+def test_li_reference_is_registered_and_well_formed():
+    ref = LI_2018
+    assert ref.name in REFERENCES
+    # 10 analyte RIs 1.350..1.395 (step 0.005), ascending, each with a resonance.
+    assert len(ref.analyte_ri) == 10
+    assert list(ref.analyte_ri) == sorted(ref.analyte_ri)
+    assert ref.analyte_ri[0] == pytest.approx(1.350)
+    assert ref.analyte_ri[-1] == pytest.approx(1.395)
+    assert ref.expected_resonance_um is not None
+    assert len(ref.expected_resonance_um) == len(ref.analyte_ri)
+    # clean monotonic red-shift with n_a (the physics the engine must reproduce)
+    assert list(ref.expected_resonance_um) == sorted(ref.expected_resonance_um)
+    # headline sensitivity left off as a hard gate (strongly non-uniform curve)
+    assert ref.expected_sensitivity_nm_per_riu is None
+
+
+def test_validate_against_li_peaks_passes():
+    ref = LI_2018
+    # A synthetic device whose loss peaks land exactly on the paper's resonances.
+    df = _device_df("li2018",
+                    dict(zip(ref.analyte_ri, ref.expected_resonance_um)),
+                    lam_range=(0.60, 0.95), n=141, sigma=0.012)
+    rep = validate(df, ref)
+    assert rep.table["within"].all()
+    assert rep.tracker_trustworthy
+    assert rep.passed is True
 
 
 def test_reference_device_rejects_bad_spec():
