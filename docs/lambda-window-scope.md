@@ -309,6 +309,8 @@ be labelled as a second resonance? This only matters for geometries where a seco
 branch carries comparable loss; the zoom-seeding fix above will show which (if any)
 those are.
 
+## Open question for the advisor — second
+
 Second question, raised by the live runs: for several geometries (g07, g08, g11)
 the strong SPR resonance red-shifts cleanly from n_a=1.33 to 1.36 (peak CL 70–150k
 dB/m) but **collapses by 5–50× and disappears from the [1.1,2.0] µm band at
@@ -320,3 +322,49 @@ chase (a resonance gone too sharp for even the zoom grid, or a mode-character ch
 as n_a² nears the cladding index)? The labelling hinges on it: those (geometry,
 n_a=1.39) points should likely be labelled "non-sensing / resonance out of band",
 not given the weak-bump wavelength the current picker returns.
+
+## Status update — 2026-12-06 (after adding the Tier-1 PML)
+
+**Context.** Two things changed since the Dec-5 run above:
+1. Device-level validation (the "task after this" in the checklist) is **done** —
+   against Li et al. 2018, not Yaşlı 2021 (unobtainable). See
+   `docs/device-validation-li.md`.
+2. A **cylindrical PML was added to `tier1_builder`** (commit a6f8d17), so
+   `imag(neff)` is now a FULL confinement loss (radiation + SPR) with clean single
+   peaks, replacing the old SPR-absorption-only loss.
+
+**Implication for this task.** The adaptive-sweep *code* (scout/zoom planner +
+picker + seeds + family gate, 24 tests) is model-agnostic and unchanged. But the
+Dec-5 live results in `data/scout/` were produced on the **no-PML** model and are
+now **stale**: the resonance λ move under the PML (e.g. the default geometry's
+na=1.33 peak is now 1.470 µm), so the per-geometry windows must be regenerated.
+
+**Action.** Rebuilt the Tier-1 `.mph` with the PML
+(`data/models/tier1_hex_solidcore_pml.mph`) and re-ran the two-stage scout over the
+same 12 Sobol geometries → `data/scout_pml/`.
+_Result (2026-12-06, 48 min): **30 resolved / 3 out-of-range / 2 weak / 1
+non-sensing** — equivalent coverage to the no-PML 31/2/2/1. Resolved resonances
+span **1.279–1.863 µm**. Commonly-resolved points shifted a **median 17 nm (max
+226 nm)** under the PML, confirming the windows genuinely move and the re-run was
+necessary. Only 2 status changes vs no-PML (g03@1.33 resolved→out-of-range;
+g04@1.39 non-sensing→weak). **All 3 out-of-range sit at the `l = 2.0 µm` contract
+edge** (g03@1.33, g05@1.36, g09@1.36, all `scout_lam = 2.0`) → extending the
+contract to ~2.2 µm is the concrete fix (advisor Q2). The adaptive machinery works
+unchanged on the PML model; the picker/seeds/gate needed no adjustment._
+
+**Remaining after the re-run** (the task is otherwise built & tested):
+- [ ] Fold per-geometry windows into the **`run_provenance`** table (still only in
+      `scout_results.csv`) — the one open infra checklist item above.
+- [ ] Decide the genuine **out-of-band** cases (resonance past the `l = 2.0 µm`
+      contract at high n_a): extend the contract (e.g. 2.2 µm) or label non-sensing.
+      Ties to advisor Q2 above.
+- [ ] (optional) native mode-overlap tracking signal (deferred checklist item).
+- Then → **scale to hundreds of Sobol geometries** with this same infra.
+
+**Tracker caveat (from the Li validation).** The n_eff-continuity picker works for
+Tier-1 (single clean SPR peak; 31/36 resolved) but **fails on multi-SPP devices**
+(branch-jumps, edge-pins — see `docs/device-validation-li.md`). Tier-1 scale-up is
+unaffected; for any future multi-resonance geometry the fallback is the
+core-branch loss-peak extractor used for Li (per λ, max CL among modes with
+`0.15 < core_frac < 0.95`). Folding that into `validate()`/the tracker is a
+separate follow-up.
