@@ -92,6 +92,11 @@ def main(argv=None):
                     help="comma-separated geometry indices to run (default: all n-geom); "
                          "e.g. '3,5,9' to re-run only those Sobol points")
     ap.add_argument("--na", default="1.33,1.36,1.39")
+    # Zoom = the dense UNIFORM training spectrum over each located window (label A).
+    ap.add_argument("--n-zoom", type=int, default=51,
+                    help="points in the uniform zoom/spectrum sweep (training grid)")
+    ap.add_argument("--zoom-half-width", type=float, default=0.25,
+                    help="half-width [um] of the uniform spectrum window around the resonance")
     args = ap.parse_args(argv)
 
     # simserver and the COMSOL backend are only imported here (COMSOL-only path).
@@ -120,7 +125,7 @@ def main(argv=None):
             log("geometry subset: indices %s -> %d geometries"
                 % (sorted(idxs), len(geoms)))
         na_values = [float(x) for x in args.na.split(",")]
-        cfg = ScoutConfig()
+        cfg = ScoutConfig(n_zoom=args.n_zoom, zoom_half_width=args.zoom_half_width)
         log("scout config: %d geometries x %d na; scout %d pts [%g,%g] clamp [%g,%g], "
             "zoom %d pts +-%g; max_retries %d"
             % (len(geoms), len(na_values), cfg.n_scout, cfg.scout_lam_min,
@@ -131,14 +136,29 @@ def main(argv=None):
         solve = make_simserver_solver(conn, "tier1", manifest["outputs"], log=log)
 
         # run_two_stage expects solve_fn(jobs); bind the live worker in.
+        # collect_spectra gathers each resolved (geom,na)'s dense uniform zoom grid
+        # -> the surrogate training spectra (label A).
         t0 = time.time()
+        spectra: list = []
         results = run_two_stage(geoms, na_values,
-                                lambda jobs: solve(jobs, worker), cfg)
+                                lambda jobs: solve(jobs, worker), cfg,
+                                collect_spectra=spectra)
 
         df = results_frame(results)
         df.to_csv(os.path.join(args.out, "scout_results.csv"), index=False)
         n_res = int((df.status == "resolved").sum())
-        log("FINISHED: %d/%d (geom,na) resolved, %.0f min -> %s/scout_results.csv"
+
+        # Training spectra: concat the uniform zoom grids (all eigenmodes per point).
+        spec_path = os.path.join(args.out, "spectra.csv")
+        if spectra:
+            spec_df = pd.concat(spectra, ignore_index=True)
+            spec_df.to_csv(spec_path, index=False)
+            log("wrote %d training-spectra rows (%d resolved spectra) -> %s"
+                % (len(spec_df), len(spectra), spec_path))
+        else:
+            log("no resolved spectra to write")
+
+        log("FINISHED: %d/%d (geom,na) resolved, %.0f min -> %s/{scout_results,spectra}.csv"
             % (n_res, len(df), (time.time() - t0) / 60, args.out))
         log("DONE")
     except Exception:

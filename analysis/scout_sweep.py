@@ -272,7 +272,8 @@ class ScoutResult:
     reason: str = ""
 
 
-def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> list[ScoutResult]:
+def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
+                  collect_spectra: list = None) -> list[ScoutResult]:
     """Drive the adaptive sweep for every (geometry, n_a).
 
     ``solve_fn(jobs) -> DataFrame`` runs the engine on a list of sweep jobs (as
@@ -281,6 +282,12 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
     neff_real, neff_imag, core_frac). In production it wraps ``simserver``; in
     tests it is a synthetic solver. One (geometry, n_a) is solved at a time so
     the edge-retry can re-aim the next scout.
+
+    ``collect_spectra``: if a list is passed, each *zoom* sweep DataFrame (the dense
+    uniform grid over the located window -- the surrogate's training spectrum, one
+    per resolved (geometry, n_a)) is appended to it. The coarse scout grids are
+    *not* collected (they exist only to locate the resonance), so the collected
+    spectra are uniform -- training-label option A in docs/scale-up-scope.md.
     """
     cfg = cfg or ScoutConfig()
     out: list[ScoutResult] = []
@@ -317,6 +324,8 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None) -> l
             if plan.action is Action.ACCEPT:
                 zw = zoom_window(plan.center, cfg)
                 zdf = solve_fn([sweep_job(g, na, zoom_grid(plan.center, cfg), cfg)])
+                if collect_spectra is not None:
+                    collect_spectra.append(zdf)
                 # Seed the zoom from the scout branch so it continues the same
                 # n_eff branch instead of re-anchoring inside the anti-crossing.
                 seed = branch_seed_from_track(scout_track)

@@ -179,6 +179,31 @@ def test_two_stage_resolves_interior_resonance():
     assert r.resonance_lam == pytest.approx(1.5, abs=0.02)
 
 
+def test_collect_spectra_gathers_only_the_uniform_zoom_grid():
+    # A resolved (geom,na) contributes exactly one zoom spectrum (the uniform
+    # training grid); the coarse scout grid is not collected.
+    cfg = ScoutConfig(n_zoom=51, zoom_half_width=0.25)
+    spectra: list = []
+    res = run_two_stage([GEOM], [1.33], _make_solver(1.5), cfg,
+                        collect_spectra=spectra)
+    assert res[0].status == "resolved"
+    assert len(spectra) == 1                       # one zoom grid, not the scout
+    spec = spectra[0]
+    # the collected frame is the uniform n_zoom grid, with the tracker columns
+    assert spec["sweep_value"].nunique() == cfg.n_zoom
+    for col in ("geometry_group", "na", "sweep_value", "neff_imag", "core_frac"):
+        assert col in spec.columns
+
+
+def test_collect_spectra_skips_unresolved():
+    # An out-of-band/non-sensing (geom,na) yields no training spectrum.
+    cfg = ScoutConfig(contract_max=2.0)
+    spectra: list = []
+    run_two_stage([GEOM], [1.33], _make_solver(1.5, strength=0.0), cfg,
+                  collect_spectra=spectra)
+    assert spectra == []
+
+
 def test_two_stage_retries_then_resolves_when_resonance_past_edge():
     # Resonance at 2.35 um: outside the default scout window (clamped to <=2.0),
     # so the first scout hits the high edge and the window must shift up. Give the
