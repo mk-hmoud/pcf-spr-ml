@@ -48,11 +48,14 @@ Storage is trivial (~pairs × 31 λ × 8 modes rows; 200×5 ≈ 250k rows, a few
 4. **Worker parallelism:** confirm single COMSOL seat ⇒ serial over days.
 
 ## Prerequisites before mass production
-- **Mesh-convergence study (de-risk #3) — NOT done.** The builder uses the default
-  `FreeTri` mesh (no size control). Add an `hmax`/element-size parameter to
-  `tier1_builder`, run a 1–2 geometry convergence check (n_eff real/imag vs mesh),
-  lock settings + record the metric. ~1–2 h. **Cheap insurance against silently
-  wrong labels at scale** — the single biggest dataset-quality risk after mode ID.
+- **Mesh-convergence study (de-risk #3) — DONE (2026-12-06).** Added an `hmax`
+  bulk element-size control to `tier1_builder`; convergence check on 2 geometries
+  (default p=2.3 and large p=2.5) at their na=1.33 resonance: **CL changes <0.1%
+  from hmax=p/6 to p/32** (element count 11.5k→75.6k). The solution is
+  mesh-independent because the geometry-conforming mesh always resolves the thin
+  40 nm gold where the loss lives, regardless of bulk hmax — this also retroactively
+  validates the earlier default-mesh runs. **Locked `hmax = p/10`** (converged with
+  margin, ~35% fewer elements than p/15 → faster at scale).
 - **Full-spectra export.** `scout_datagen.py` writes only the resonance *summary*
   (`scout_results.csv`); the per-λ all-modes spectra live in `scout.db`. Add a
   combined flattened spectra CSV (the pilot's `pilot_dataset.csv` shape) as the

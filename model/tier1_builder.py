@@ -71,6 +71,12 @@ def param_defaults() -> dict[str, str]:
         "r_clad": "%g*p" % R_CLAD_FACTOR, "t_ana": "%g*p" % T_ANA_FACTOR,
         "r_gold": "r_clad+tau", "r_ana": "r_clad+tau+t_ana",
         "t_pml": "%g*p" % T_PML_FACTOR, "r_pml": "r_ana+t_pml",
+        # Bulk mesh cap. Convergence study (2026-12-06, scratch mesh_conv.py; two
+        # geometries at resonance): CL changes <0.1% from p/6 to p/32 -- the
+        # geometry-conforming mesh resolves the thin gold regardless of bulk hmax,
+        # so the solution is mesh-independent. p/10 chosen: converged with margin,
+        # ~35% fewer elements than p/15.
+        "hmax": "p/10",
     }
     d.update(_MATERIAL_CONSTANTS)
     d["neff1"] = SILICA_INDEX  # study shift + mode_selection target
@@ -162,6 +168,8 @@ def build(model, *, neigs: int = 8):
 
     msh = comp.mesh().create("mesh1", "geom1")
     msh.create("ft", "FreeTri")
+    msh.feature("size").set("custom", "on")   # bulk element-size cap -> `hmax`
+    msh.feature("size").set("hmax", "hmax")
     msh.run()
 
     st = j.study().create(tier1.STUDY_TAG)
