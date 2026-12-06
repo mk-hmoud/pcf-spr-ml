@@ -23,6 +23,13 @@ gold close enough to the core for a strong SPR resonance (~45k dB/m) that
 red-shifts with ``na`` (~1.7k nm/RIU). Gold beyond ~2.4 pitches gives no coupling;
 ``r_clad <= 1.3*p`` is degenerate (holes reach the cladding edge).
 
+A cylindrical PML (outermost ring ``[r_ana, r_pml]``, filled with the analyte so
+it matches its adjacent medium) makes ``imag(neff)`` a TRUE confinement loss
+(radiation + SPR), not the SPR absorption alone that the no-PML model gave. The
+recipe is the one validated on the Li et al. 2018 device (``model/li_builder.py``):
+a ``PML`` coordinate system with ``ScalingType='Cylindrical'`` on the annulus, and
+``intop_all`` (hence ``core_frac``) integrated over the physical (non-PML) domains.
+
 ``mph`` is imported only inside :func:`build_and_save`, so this module (and
 :func:`param_defaults`) is importable and unit-testable without COMSOL.
 """
@@ -34,6 +41,7 @@ from . import tier1
 # --- tuned geometry factors (multiples of the pitch p) ---------------------
 R_CLAD_FACTOR = 1.4     # gold-ring radius / pitch  (tuned for strong SPR coupling)
 T_ANA_FACTOR = 0.6      # analyte-shell thickness / pitch
+T_PML_FACTOR = 0.8      # cylindrical-PML thickness / pitch (full confinement loss)
 CORE_DISK_FACTOR = 0.6  # radius of the core-power-fraction disk / pitch
 
 # --- material dispersion constants (COMSOL global-parameter values) --------
@@ -62,6 +70,7 @@ def param_defaults() -> dict[str, str]:
         "p": "2.3[um]", "dr": "0.6", "tau": "40[nm]", "l": "0.6[um]", "na": "1.33",
         "r_clad": "%g*p" % R_CLAD_FACTOR, "t_ana": "%g*p" % T_ANA_FACTOR,
         "r_gold": "r_clad+tau", "r_ana": "r_clad+tau+t_ana",
+        "t_pml": "%g*p" % T_PML_FACTOR, "r_pml": "r_ana+t_pml",
     }
     d.update(_MATERIAL_CONSTANTS)
     d["neff1"] = SILICA_INDEX  # study shift + mode_selection target
@@ -90,8 +99,9 @@ def build(model, *, neigs: int = 8):
     for k, v in param_defaults().items():
         P.set(k, v)
 
-    # geometry: concentric circles (analyte, gold, cladding) + hex air holes
-    for ctag, r in [("c_ana", "r_ana"), ("c_gold", "r_gold"), ("c_clad", "r_clad")]:
+    # geometry: concentric circles (PML, analyte, gold, cladding) + hex air holes
+    for ctag, r in [("c_pml", "r_pml"), ("c_ana", "r_ana"),
+                    ("c_gold", "r_gold"), ("c_clad", "r_clad")]:
         g.feature().create(ctag, "Circle").set("r", r)
     holes = tier1.hex_ring_coeffs()  # solid-core hex, N_RINGS rings, no centre hole
     for i, (cx, cy) in enumerate(holes):
@@ -114,6 +124,18 @@ def build(model, *, neigs: int = 8):
         d.set("electricconductivity", "0")
         select(m)
 
+    # Cylindrical PML on the outer annulus [r_ana, r_pml], coordinate-scaled and
+    # filled with the ANALYTE (its adjacent medium) so it absorbs the radiating
+    # field without an index mismatch. This makes imag(neff) a TRUE confinement
+    # loss (radiation + SPR), not SPR absorption alone. Pick it by an interior pt.
+    ball("b_pml", "r_ana+t_pml/2", "0", "t_pml/4")
+    pml = comp.coordSystem().create("pml1", "PML")
+    pml.selection().named("b_pml")
+    pml.set("ScalingType", "Cylindrical")
+    # physical (non-PML) domains -> the power-fraction integration region
+    comp.selection().create("sel_phys", "Complement")
+    comp.selection("sel_phys").set("input", ["b_pml"])
+
     # silica fills everything, then air/gold/analyte override their domains
     material("m_sil", SILICA_EPS, lambda m: m.selection().all())
     hole_tags = []
@@ -125,11 +147,14 @@ def build(model, *, neigs: int = 8):
     material("m_air", "1", lambda m: m.selection().named("sel_holes"))
     ball("b_gold", "r_clad+tau/2", "0", "tau/4")
     material("m_au", GOLD_EPS, lambda m: m.selection().named("b_gold"))
+    # analyte fills BOTH the analyte shell and the PML annulus (so the PML matches)
     ball("b_ana", "r_gold+t_ana/2", "0", "t_ana/4")
-    material("m_ana", "na^2", lambda m: m.selection().named("b_ana"))
+    comp.selection().create("sel_ana", "Union")
+    comp.selection("sel_ana").set("input", ["b_ana", "b_pml"])
+    material("m_ana", "na^2", lambda m: m.selection().named("sel_ana"))
 
-    # integration operator over all domains -> core power fraction (core_frac)
-    comp.cpl().create("intop_all", "Integration").selection().all()
+    # integration over physical (non-PML) domains -> core power fraction (core_frac)
+    comp.cpl().create("intop_all", "Integration").selection().named("sel_phys")
 
     phys = comp.physics().create(tag, "ElectromagneticWavesFrequencyDomain", "geom1")
     phys.selection().all()
