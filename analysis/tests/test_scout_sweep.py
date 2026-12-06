@@ -204,6 +204,32 @@ def test_collect_spectra_skips_unresolved():
     assert spectra == []
 
 
+def test_done_geoms_skips_geometry_entirely():
+    # A geometry named in done_geoms is not solved at all (resume: already done).
+    calls = []
+    inner = _make_solver(1.5)
+    def solver(jobs):
+        calls.append(jobs)
+        return inner(jobs)
+    res = run_two_stage([GEOM], [1.33], solver, ScoutConfig(),
+                        done_geoms={GEOM["geometry_group"]})
+    assert res == []
+    assert calls == []                       # nothing was handed to the engine
+
+
+def test_on_geom_done_fires_once_per_geometry_with_its_spectra():
+    # The checkpoint callback fires per geometry, after its family, with that
+    # geometry's results and zoom spectra -- the unit a resumed run skips.
+    seen = []
+    def cb(gg, results, spectra):
+        seen.append((gg, len(results), len(spectra)))
+    g2 = dict(GEOM, geometry_group="g01_x")
+    run_two_stage([GEOM, g2], [1.33, 1.36], _make_solver(1.5), ScoutConfig(),
+                  on_geom_done=cb)
+    assert [s[0] for s in seen] == [GEOM["geometry_group"], "g01_x"]
+    assert all(nres == 2 and nspec == 2 for _, nres, nspec in seen)  # 2 na each
+
+
 def test_two_stage_retries_then_resolves_when_resonance_past_edge():
     # Resonance at 2.35 um: outside the default scout window (clamped to <=2.0),
     # so the first scout hits the high edge and the window must shift up. Give the

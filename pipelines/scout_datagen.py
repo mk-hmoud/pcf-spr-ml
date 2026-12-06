@@ -17,6 +17,13 @@ the channel -- see CLAUDE.md), e.g.:
 
 The geometry list defaults to the same 12 Sobol points as the pilot so the
 adaptive sweep can be compared against the fixed-window pilot head-to-head.
+
+RESUMABLE: results and spectra are checkpointed to ``scout_results.csv`` /
+``spectra.csv`` one geometry at a time (a geometry is the atomic unit -- cross-n_a
+seeding and the family-CL gate span its whole n_a family). Re-running with the same
+``--out`` reads which geometries are already in ``scout_results.csv`` and skips them,
+so an interrupted run (power loss, laptop sleep) continues where it left off; a crash
+loses at most the one in-progress geometry. Safe for long unattended laptop runs.
 """
 
 from __future__ import annotations
@@ -53,11 +60,14 @@ def pilot_geometries(n_geom: int = 12, seed: int = 42) -> list[dict]:
     return geoms
 
 
-def make_simserver_solver(conn, model_key: str, outputs: dict, log=print):
+def make_simserver_solver(conn, model_key: str, outputs: dict, run_id: str = "run",
+                          log=print):
     """Build a ``solve_fn(jobs) -> DataFrame`` backed by simserver.
 
     Each call enqueues the job(s) into a fresh batch, drains the worker, and
     returns that batch's flattened dataset -- the exact shape the tracker wants.
+    ``run_id`` namespaces the batch ids so a *resumed* run never collides with the
+    batches a previous (interrupted) run already wrote into the same scout.db.
     """
     from simserver import queue as q
     from simserver.dataset import batch_dataset_csv
@@ -66,7 +76,7 @@ def make_simserver_solver(conn, model_key: str, outputs: dict, log=print):
 
     def solve(jobs, worker):
         state["n"] += 1
-        batch = f"scout-{state['n']:05d}"
+        batch = f"scout-{run_id}-{state['n']:05d}"
         for job in jobs:
             q.enqueue_job(conn, model_key, job["params"], batch_id=batch,
                           outputs=outputs, geometry_group=job["geometry_group"])
@@ -132,34 +142,46 @@ def main(argv=None):
                cfg.scout_lam_max, cfg.contract_min, cfg.contract_max,
                cfg.n_zoom, cfg.zoom_half_width, cfg.max_retries))
 
+        run_id = time.strftime("%Y%m%d-%H%M%S")
         worker = Worker(conn, MphBackend(cores=args.cores), "scout-w1")
-        solve = make_simserver_solver(conn, "tier1", manifest["outputs"], log=log)
+        solve = make_simserver_solver(conn, "tier1", manifest["outputs"],
+                                      run_id=run_id, log=log)
 
-        # run_two_stage expects solve_fn(jobs); bind the live worker in.
-        # collect_spectra gathers each resolved (geom,na)'s dense uniform zoom grid
-        # -> the surrogate training spectra (label A).
-        t0 = time.time()
-        spectra: list = []
-        results = run_two_stage(geoms, na_values,
-                                lambda jobs: solve(jobs, worker), cfg,
-                                collect_spectra=spectra)
-
-        df = results_frame(results)
-        df.to_csv(os.path.join(args.out, "scout_results.csv"), index=False)
-        n_res = int((df.status == "resolved").sum())
-
-        # Training spectra: concat the uniform zoom grids (all eigenmodes per point).
+        res_path = os.path.join(args.out, "scout_results.csv")
         spec_path = os.path.join(args.out, "spectra.csv")
-        if spectra:
-            spec_df = pd.concat(spectra, ignore_index=True)
-            spec_df.to_csv(spec_path, index=False)
-            log("wrote %d training-spectra rows (%d resolved spectra) -> %s"
-                % (len(spec_df), len(spectra), spec_path))
-        else:
-            log("no resolved spectra to write")
 
-        log("FINISHED: %d/%d (geom,na) resolved, %.0f min -> %s/{scout_results,spectra}.csv"
-            % (n_res, len(df), (time.time() - t0) / 60, args.out))
+        # RESUME: every geometry present in scout_results.csv was checkpointed whole
+        # by an earlier run (run_two_stage writes one geometry per on_geom_done call,
+        # after its family-CL gate) -> skip it. A geometry interrupted mid-family left
+        # no rows, so it is simply redone. Crash loss is bounded by one geometry.
+        done_geoms = set()
+        if os.path.exists(res_path):
+            prev = pd.read_csv(res_path)
+            done_geoms = set(prev["geometry_group"].unique())
+            log("resume: %d geometr%s already checkpointed -> skipping"
+                % (len(done_geoms), "y" if len(done_geoms) == 1 else "ies"))
+
+        def checkpoint(gg, geom_results, geom_spectra):
+            rdf = results_frame(geom_results)
+            rdf.to_csv(res_path, mode="a", header=not os.path.exists(res_path),
+                       index=False)
+            if geom_spectra:
+                sdf = pd.concat(geom_spectra, ignore_index=True)
+                sdf.to_csv(spec_path, mode="a", header=not os.path.exists(spec_path),
+                           index=False)
+            n_r = sum(r.status == "resolved" for r in geom_results)
+            log("  checkpoint %s: %d/%d n_a resolved, %d spectra rows"
+                % (gg, n_r, len(geom_results), sum(len(s) for s in geom_spectra)))
+
+        t0 = time.time()
+        run_two_stage(geoms, na_values, lambda jobs: solve(jobs, worker), cfg,
+                      done_geoms=done_geoms, on_geom_done=checkpoint)
+
+        final = pd.read_csv(res_path)
+        n_res = int((final.status == "resolved").sum())
+        log("FINISHED: %d/%d (geom,na) resolved over %d geometries, %.0f min -> %s/{scout_results,spectra}.csv"
+            % (n_res, len(final), final["geometry_group"].nunique(),
+               (time.time() - t0) / 60, args.out))
         log("DONE")
     except Exception:
         import traceback

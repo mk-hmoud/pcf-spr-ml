@@ -273,7 +273,8 @@ class ScoutResult:
 
 
 def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
-                  collect_spectra: list = None) -> list[ScoutResult]:
+                  collect_spectra: list = None, done_geoms=None,
+                  on_geom_done=None) -> list[ScoutResult]:
     """Drive the adaptive sweep for every (geometry, n_a).
 
     ``solve_fn(jobs) -> DataFrame`` runs the engine on a list of sweep jobs (as
@@ -288,8 +289,18 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
     per resolved (geometry, n_a)) is appended to it. The coarse scout grids are
     *not* collected (they exist only to locate the resonance), so the collected
     spectra are uniform -- training-label option A in docs/scale-up-scope.md.
+
+    Resumability (a geometry is the checkpoint unit, because cross-n_a seeding and the
+    family-CL gate span a geometry's whole n_a family):
+    - ``done_geoms``: a set of ``geometry_group`` names to skip entirely (already
+      checkpointed by a previous, interrupted run).
+    - ``on_geom_done(geometry_group, geom_results, geom_spectra)``: called once per
+      geometry, *after* its family-CL gate, with that geometry's ScoutResults and its
+      list of zoom-spectrum DataFrames -- persist a per-geometry checkpoint here so an
+      interrupted run resumes without redoing finished geometries.
     """
     cfg = cfg or ScoutConfig()
+    done_geoms = done_geoms or set()
     out: list[ScoutResult] = []
 
     # Ascending n_a: seed from low to high n_a, the physical red-shift direction,
@@ -298,6 +309,8 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
     na_sorted = sorted(float(na) for na in na_values)
 
     for g in geometries:
+        if g["geometry_group"] in done_geoms:
+            continue                       # already checkpointed by an earlier run
         # The branch carried across this geometry's n_a family: each n_a's scout
         # continues the previous n_a's branch, so the whole family stays on one
         # physical mode through the anti-crossing (fixes cross-n_a hybrid hops).
@@ -305,6 +318,7 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
         # (high continuity residual) cannot poison the rest of the family.
         na_seed = None
         geom_results: list[ScoutResult] = []
+        geom_spectra: list = []            # this geometry's zoom (uniform) spectra
         for na in na_sorted:
             window = scout_window(cfg)
             attempts = 0
@@ -324,6 +338,7 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
             if plan.action is Action.ACCEPT:
                 zw = zoom_window(plan.center, cfg)
                 zdf = solve_fn([sweep_job(g, na, zoom_grid(plan.center, cfg), cfg)])
+                geom_spectra.append(zdf)
                 if collect_spectra is not None:
                     collect_spectra.append(zdf)
                 # Seed the zoom from the scout branch so it continues the same
@@ -355,6 +370,8 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
         # collapsed relative to this geometry's brightest n_a (resonance out of
         # band), now that the whole family is known.
         _apply_family_cl_gate(geom_results, cfg)
+        if on_geom_done is not None:       # durable per-geometry checkpoint
+            on_geom_done(g["geometry_group"], geom_results, geom_spectra)
         out.extend(geom_results)
     return out
 
