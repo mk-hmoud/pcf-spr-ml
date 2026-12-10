@@ -13,6 +13,7 @@ import pytest
 
 from analysis.mode_tracker import TrackerConfig
 from analysis.scout_sweep import (
+    NON_CORE,
     WEAK_RESONANCE,
     Action,
     Located,
@@ -138,9 +139,12 @@ def test_plan_non_sensing_when_no_peak():
 # --------------------------------------------------------------------------- #
 # Synthetic engine + full two-stage loop
 # --------------------------------------------------------------------------- #
-def _make_solver(resonance_um, strength=8000.0, sigma=0.05, baseline=1000.0):
+def _make_solver(resonance_um, strength=8000.0, sigma=0.05, baseline=1000.0,
+                 core_frac=0.9):
     """A solve_fn that returns a Gaussian loss peak at ``resonance_um`` for each
-    job's lambda grid, as a tracker-compatible DataFrame."""
+    job's lambda grid, as a tracker-compatible DataFrame. ``core_frac`` sets the
+    (constant) core fraction of the single mode -- low values exercise the
+    core-ness accept gate (a bright peak on a non-core branch)."""
     def solve(jobs):
         rows = []
         for job in jobs:
@@ -153,7 +157,7 @@ def _make_solver(resonance_um, strength=8000.0, sigma=0.05, baseline=1000.0):
             for i, lam in enumerate(lams):
                 rows.append(dict(geometry_group=gg, na=na, sweep_value=lam,
                                  mode_index=0, neff_real=neff[i],
-                                 neff_imag=imag[i], core_frac=0.9))
+                                 neff_imag=imag[i], core_frac=core_frac))
         return pd.DataFrame(rows)
     return solve
 
@@ -374,6 +378,80 @@ def test_family_gate_disabled_when_frac_zero():
                               strength_by_na={1.33: 60000, 1.36: 60000, 1.39: 400})
     res = run_two_stage([GEOM], [1.33, 1.36, 1.39], solver, cfg)
     assert all(r.status == "resolved" for r in res)
+
+
+# --------------------------------------------------------------------------- #
+# Core-ness: propagated QC fields (fix #1) + accept gate (fix #2)
+# --------------------------------------------------------------------------- #
+def test_located_carries_core_ness_fields():
+    # The tracker's core-ness signals are propagated onto Located (fix #1).
+    cfg = ScoutConfig()
+    df = _make_solver(1.5)([sweep_job(GEOM, 1.33, scout_grid(cfg), cfg)])
+    loc = locate_resonances(df, cfg)[("g00", 1.33)]
+    assert loc.core_frac == pytest.approx(0.9, abs=1e-6)
+    assert loc.seed_core_frac == pytest.approx(0.9, abs=1e-6)
+    assert loc.max_residual >= 0.0
+
+
+def test_resolved_row_carries_core_ness_qc():
+    # A genuine core-mode resonance is resolved and its QC fields are filled in.
+    cfg = ScoutConfig()
+    r = run_two_stage([GEOM], [1.33], _make_solver(1.5), cfg)[0]
+    assert r.status == "resolved" and r.is_core_trustworthy is True
+    assert r.resonance_core_frac == pytest.approx(0.9, abs=1e-6)
+    assert r.seed_core_frac >= cfg.tracker.seed_min_core_frac
+    assert r.max_residual is not None and r.max_residual <= cfg.tracker.residual_warn
+
+
+def test_accept_gate_rejects_non_core_peak():
+    # A prominent, bright peak on a branch with near-zero core fraction is a
+    # cladding/radiation feature, not a sensing resonance -> NON_CORE (fix #2).
+    cfg = ScoutConfig()
+    r = run_two_stage([GEOM], [1.33], _make_solver(1.5, core_frac=0.05), cfg)[0]
+    assert r.status == NON_CORE
+    assert r.is_core_trustworthy is False
+    assert r.seed_core_frac == pytest.approx(0.05, abs=1e-6)
+    # The located wavelength/CL are kept for the record, not discarded.
+    assert r.resonance_lam is not None and r.cl_db_per_m is not None
+
+
+def test_non_core_zoom_is_not_collected_as_a_training_spectrum():
+    # The zoom is still solved, but a non-core branch yields no training spectrum.
+    cfg = ScoutConfig()
+    spectra: list = []
+    run_two_stage([GEOM], [1.33], _make_solver(1.5, core_frac=0.05), cfg,
+                  collect_spectra=spectra)
+    assert spectra == []
+
+
+def test_family_cl_gate_ignores_non_core_peaks():
+    # A bright non-core peak must not set the family-CL max (which would then
+    # wrongly gate out genuine but dimmer core resonances). Here n_a=1.33 is a
+    # real core resonance and n_a=1.36 is a brighter non-core feature: 1.33 must
+    # stay resolved, 1.36 must be NON_CORE -- not the other way round.
+    def solve(jobs):
+        rows = []
+        for job in jobs:
+            gg = job["geometry_group"]
+            na = round(float(job["params"]["na"]), 2)
+            lams = np.array([float(s.split("[")[0]) for s in job["params"]["l"]])
+            if na == 1.33:
+                res, strength, cf = 1.45, 40000.0, 0.9        # core
+            else:
+                res, strength, cf = 1.55, 200000.0, 0.02      # brighter, non-core
+            cl = 1000 + strength * np.exp(-((lams - res) ** 2) / (2 * 0.06 ** 2))
+            imag = cl / (8.686 * (2 * np.pi / (lams * 1e-6)))
+            neff = np.linspace(1.45, 1.42, len(lams))
+            for i, lam in enumerate(lams):
+                rows.append(dict(geometry_group=gg, na=float(na), sweep_value=lam,
+                                 mode_index=0, neff_real=neff[i],
+                                 neff_imag=imag[i], core_frac=cf))
+        return pd.DataFrame(rows)
+
+    res = run_two_stage([GEOM], [1.33, 1.36], solve, ScoutConfig())
+    by_na = {round(r.na, 2): r for r in res}
+    assert by_na[1.33].status == "resolved"
+    assert by_na[1.36].status == NON_CORE
 
 
 def test_results_frame_roundtrip():

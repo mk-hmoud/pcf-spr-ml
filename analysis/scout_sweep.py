@@ -93,6 +93,14 @@ class Action(str, Enum):
 # n_a family is re-labelled with this status, not a plan Action.
 WEAK_RESONANCE = "weak_resonance"
 
+# A prominent peak was located and zoomed, but the tracked branch is NOT a core
+# mode (see the core-ness gate in run_two_stage): the zoom anchored off any core
+# mode (low seed core_frac) or the branch jumped (high continuity residual), so
+# the "peak" is a cladding/radiation feature, not a sensing resonance. These peaks
+# are the brightest in a family, so the magnitude-based family-CL gate below would
+# let them through -- the core-ness gate catches them instead, at accept time.
+NON_CORE = "non_core"
+
 
 # --------------------------------------------------------------------------- #
 # Grids and job specs
@@ -179,6 +187,10 @@ class Located:
     edge: str           # "low" | "high" | "" -- which edge the peak sits on
     cl_db_per_m: float
     n_peaks: int
+    # Core-ness of the tracked branch (fix #1: propagate so each row is filterable).
+    core_frac: float = 0.0          # tracked core fraction at the resonance peak
+    seed_core_frac: float = 0.0     # core fraction at the track's anchor (seed)
+    max_residual: float = 0.0       # max n_eff-continuity residual over the track
 
 
 def _located_from_track(geom, na, tr, cfg: ScoutConfig) -> Located:
@@ -189,6 +201,8 @@ def _located_from_track(geom, na, tr, cfg: ScoutConfig) -> Located:
         geometry_group=geom, na=float(na), resonance_lam=res.lam,
         found=res.found, at_edge=res.at_edge, edge=edge,
         cl_db_per_m=res.cl_db_per_m, n_peaks=res.n_peaks,
+        core_frac=res.core_frac, seed_core_frac=tr.seed_core_frac,
+        max_residual=tr.max_residual,
     )
 
 
@@ -270,6 +284,12 @@ class ScoutResult:
     zoom_window: tuple = None
     n_peaks: int = 0
     reason: str = ""
+    # Core-ness QC (fix #1): the tracked resonance's core fraction, the anchor's
+    # core fraction, the branch-continuity residual, and the accept gate's verdict.
+    resonance_core_frac: float = None
+    seed_core_frac: float = None
+    max_residual: float = None
+    is_core_trustworthy: bool = None
 
 
 def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
@@ -286,9 +306,12 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
 
     ``collect_spectra``: if a list is passed, each *zoom* sweep DataFrame (the dense
     uniform grid over the located window -- the surrogate's training spectrum, one
-    per resolved (geometry, n_a)) is appended to it. The coarse scout grids are
-    *not* collected (they exist only to locate the resonance), so the collected
-    spectra are uniform -- training-label option A in docs/scale-up-scope.md.
+    per core-trustworthy resolved (geometry, n_a)) is appended to it. A zoom whose
+    tracked branch fails the core-ness gate (status ``non_core``) is solved but not
+    collected -- it is a cladding/radiation feature, not a training spectrum. The
+    coarse scout grids are *not* collected (they exist only to locate the
+    resonance), so the collected spectra are uniform -- training-label option A in
+    docs/scale-up-scope.md.
 
     Resumability (a geometry is the checkpoint unit, because cross-n_a seeding and the
     family-CL gate span a geometry's whole n_a family):
@@ -338,24 +361,50 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
             if plan.action is Action.ACCEPT:
                 zw = zoom_window(plan.center, cfg)
                 zdf = solve_fn([sweep_job(g, na, zoom_grid(plan.center, cfg), cfg)])
-                geom_spectra.append(zdf)
-                if collect_spectra is not None:
-                    collect_spectra.append(zdf)
                 # Seed the zoom from the scout branch so it continues the same
                 # n_eff branch instead of re-anchoring inside the anti-crossing.
                 seed = branch_seed_from_track(scout_track)
                 zloc = locate_resonances(zdf, cfg, seed=seed)[(g["geometry_group"], na)]
+                # Core-ness gate (fix #2): a zoomed peak is a trustworthy sensing
+                # resonance only if the zoom anchored on a genuine core mode (seed
+                # core_frac at/above the tracker's floor) AND stayed on one branch
+                # (low continuity residual). Otherwise it is a cladding/radiation
+                # feature -- which, being the brightest, would otherwise *survive*
+                # the magnitude-based family-CL gate rather than be caught by it.
+                trustworthy = (
+                    zloc.seed_core_frac >= cfg.tracker.seed_min_core_frac
+                    and zloc.max_residual <= cfg.tracker.residual_warn
+                )
+                if trustworthy:
+                    # Only a core-mode zoom is kept as a training spectrum.
+                    geom_spectra.append(zdf)
+                    if collect_spectra is not None:
+                        collect_spectra.append(zdf)
+                    status, reason = "resolved", "scout->zoom ok"
+                else:
+                    status = NON_CORE
+                    reason = ("zoom branch not a core mode "
+                              "(seed_core_frac=%.3f<%.2f or residual=%.1e>%.1e): "
+                              "cladding/radiation feature, not a sensing resonance"
+                              % (zloc.seed_core_frac, cfg.tracker.seed_min_core_frac,
+                                 zloc.max_residual, cfg.tracker.residual_warn))
                 geom_results.append(ScoutResult(
-                    geometry_group=g["geometry_group"], na=na, status="resolved",
+                    geometry_group=g["geometry_group"], na=na, status=status,
                     resonance_lam=zloc.resonance_lam, cl_db_per_m=zloc.cl_db_per_m,
                     scout_lam=plan.center, attempts=attempts, zoom_window=zw,
-                    n_peaks=zloc.n_peaks, reason="scout->zoom ok",
+                    n_peaks=zloc.n_peaks, reason=reason,
+                    resonance_core_frac=zloc.core_frac,
+                    seed_core_frac=zloc.seed_core_frac,
+                    max_residual=zloc.max_residual, is_core_trustworthy=trustworthy,
                 ))
             else:
                 geom_results.append(ScoutResult(
                     geometry_group=g["geometry_group"], na=na,
                     status=plan.action.value, scout_lam=loc.resonance_lam,
                     attempts=attempts, reason=plan.reason,
+                    resonance_core_frac=loc.core_frac,
+                    seed_core_frac=loc.seed_core_frac,
+                    max_residual=loc.max_residual, is_core_trustworthy=False,
                 ))
 
             # Carry this n_a's branch to the next, but only if it tracked cleanly
