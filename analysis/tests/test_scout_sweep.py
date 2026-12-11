@@ -14,6 +14,7 @@ import pytest
 from analysis.mode_tracker import TrackerConfig
 from analysis.scout_sweep import (
     NON_CORE,
+    NO_DATA,
     WEAK_RESONANCE,
     Action,
     Located,
@@ -206,6 +207,56 @@ def test_collect_spectra_skips_unresolved():
     run_two_stage([GEOM], [1.33], _make_solver(1.5, strength=0.0), cfg,
                   collect_spectra=spectra)
     assert spectra == []
+
+
+# --------------------------------------------------------------------------- #
+# Empty-batch robustness (the engine returns no eigenmodes for a batch)
+# --------------------------------------------------------------------------- #
+_EMPTY_COLS = ["geometry_group", "na", "sweep_value", "mode_index",
+               "neff_real", "neff_imag", "core_frac"]
+
+
+def _empty_solver(jobs):
+    """A solve_fn that returns an empty (schema-only) frame -- what the real
+    engine yields when a batch produces no dataset rows."""
+    return pd.DataFrame(columns=_EMPTY_COLS)
+
+
+def test_scout_empty_batch_records_no_data_without_crashing():
+    # Regression: an empty scout batch used to kill the shard (EmptyDataError /
+    # KeyError on a missing (geom,na) key). It must now be recorded as NO_DATA.
+    res = run_two_stage([GEOM], [1.33], _empty_solver, ScoutConfig())
+    assert len(res) == 1
+    assert res[0].status == NO_DATA
+    assert res[0].is_core_trustworthy is False
+
+
+def test_zoom_empty_batch_records_no_data():
+    # Scout locates a peak, but the zoom batch comes back empty -> NO_DATA, no crash.
+    calls = {"n": 0}
+
+    def solver(jobs):
+        calls["n"] += 1
+        if calls["n"] == 1:                       # scout: a clean interior peak
+            return _make_solver(1.5)(jobs)
+        return pd.DataFrame(columns=_EMPTY_COLS)   # zoom: empty
+
+    res = run_two_stage([GEOM], [1.33], solver, ScoutConfig())
+    assert res[0].status == NO_DATA
+
+
+def test_empty_batch_does_not_stop_the_rest_of_the_family():
+    # One n_a returns no data; the others still resolve normally.
+    def solver(jobs):
+        na = float(jobs[0]["params"]["na"])
+        if na == 1.36:
+            return pd.DataFrame(columns=_EMPTY_COLS)
+        return _make_solver(1.5)(jobs)
+
+    res = run_two_stage([GEOM], [1.33, 1.36, 1.39], solver, ScoutConfig())
+    by_na = {r.na: r.status for r in res}
+    assert by_na[1.36] == NO_DATA
+    assert by_na[1.33] == "resolved" and by_na[1.39] == "resolved"
 
 
 def test_done_geoms_skips_geometry_entirely():

@@ -12,3 +12,6 @@ venv/
 # large regenerable raw corpus
 corpus/out/raw_records.jsonl
 corpus/out/master.jsonl
+
+# Third-party datasets (e.g. SPRPCF_ANN, GPLv3) — reference only, never redistribute here
+data/external/

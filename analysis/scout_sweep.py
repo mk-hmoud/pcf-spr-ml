@@ -101,6 +101,12 @@ WEAK_RESONANCE = "weak_resonance"
 # let them through -- the core-ness gate catches them instead, at accept time.
 NON_CORE = "non_core"
 
+# The engine returned no eigenmodes at all for a batch (an empty flattened
+# dataset) -- e.g. a degenerate geometry the solver finds nothing in range for, or
+# a failed solve. The (geom, na) is recorded with this status and the sweep moves
+# on, rather than crashing the whole shard on an empty read (see run_two_stage).
+NO_DATA = "no_data"
+
 
 # --------------------------------------------------------------------------- #
 # Grids and job specs
@@ -212,7 +218,13 @@ def track_and_locate(results_df: pd.DataFrame, cfg: ScoutConfig,
 
     ``seed`` continues a prior branch into this sweep (used for the zoom); it is
     meant for a single-spectrum frame -- see ``track_dataset``.
+
+    An empty ``results_df`` (the engine returned no eigenmodes for the batch)
+    yields an empty mapping, so the caller records the (geom, na) as NO_DATA
+    rather than crashing on a column-less summary.
     """
+    if results_df is None or len(results_df) == 0:
+        return {}
     _, tracks, _, _ = track_dataset(results_df, cfg.tracker, seed=seed)
     return {(geom, float(na)): (_located_from_track(geom, na, tr, cfg), tr)
             for (geom, na), tr in tracks.items()}
@@ -347,16 +359,27 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
             attempts = 0
             plan = None
             scout_track = None
+            no_data = False
             while True:
                 df = solve_fn([sweep_job(g, na, scout_grid(cfg, window), cfg)])
-                loc, scout_track = track_and_locate(
-                    df, cfg, seed=na_seed)[(g["geometry_group"], na)]
                 attempts += 1
+                tl = track_and_locate(df, cfg, seed=na_seed)
+                if (g["geometry_group"], na) not in tl:
+                    no_data = True   # engine returned no eigenmodes for this batch
+                    break
+                loc, scout_track = tl[(g["geometry_group"], na)]
                 plan = plan_next(loc, window, cfg, retries_done=attempts - 1)
                 if plan.action is Action.RETRY:
                     window = plan.next_window
                     continue
                 break
+
+            if no_data:
+                geom_results.append(ScoutResult(
+                    geometry_group=g["geometry_group"], na=na, status=NO_DATA,
+                    attempts=attempts, is_core_trustworthy=False,
+                    reason="engine returned no eigenmodes for the scout batch"))
+                continue   # next n_a; a no-data scout cannot seed the branch
 
             if plan.action is Action.ACCEPT:
                 zw = zoom_window(plan.center, cfg)
@@ -364,7 +387,18 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
                 # Seed the zoom from the scout branch so it continues the same
                 # n_eff branch instead of re-anchoring inside the anti-crossing.
                 seed = branch_seed_from_track(scout_track)
-                zloc = locate_resonances(zdf, cfg, seed=seed)[(g["geometry_group"], na)]
+                zl = locate_resonances(zdf, cfg, seed=seed)
+                if (g["geometry_group"], na) not in zl:
+                    geom_results.append(ScoutResult(
+                        geometry_group=g["geometry_group"], na=na, status=NO_DATA,
+                        scout_lam=plan.center, attempts=attempts,
+                        is_core_trustworthy=False,
+                        reason="engine returned no eigenmodes for the zoom batch"))
+                    if scout_track is not None and \
+                            scout_track.max_residual <= cfg.tracker.residual_warn:
+                        na_seed = branch_seed_from_track(scout_track)
+                    continue   # next n_a
+                zloc = zl[(g["geometry_group"], na)]
                 # Core-ness gate (fix #2): a zoomed peak is a trustworthy sensing
                 # resonance only if the zoom anchored on a genuine core mode (seed
                 # core_frac at/above the tracker's floor) AND stayed on one branch

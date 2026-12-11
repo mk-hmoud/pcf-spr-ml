@@ -158,6 +158,15 @@ def make_simserver_solver(conn, model_key: str, outputs: dict, run_id: str = "ru
                 break  # queue drained (should not happen before batch is done)
             done += 1
         csv = batch_dataset_csv(conn, batch)
+        if not csv or not csv.strip():
+            # The batch produced no dataset rows (e.g. a degenerate geometry the
+            # eigensolver found nothing in range for, or a failed solve). Return an
+            # empty frame with the expected schema instead of letting read_csv raise
+            # EmptyDataError and kill the shard; run_two_stage records NO_DATA.
+            log(f"  warning: batch {batch} produced no dataset rows (empty export)")
+            return pd.DataFrame(columns=["geometry_group", "na", "sweep_value",
+                                         "mode_index", "neff_real", "neff_imag",
+                                         "core_frac"])
         return pd.read_csv(io.StringIO(csv))
 
     return solve
