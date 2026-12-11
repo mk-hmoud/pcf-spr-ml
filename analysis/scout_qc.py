@@ -20,8 +20,11 @@ What it measures
   a wide-lambda diagnostic to 3.0 um; see docs/lambda-window-scope.md), so those
   pairs are out of spec by design, not gate failures. A within-geometry family-CL
   floor additionally drops decoupled (high core_frac but non-SPR) pairs.
-* **Wavelength sensitivity** -- per geometry, S = d(lambda)/d(n_a) [nm/RIU], and
-  the fraction falling inside the literature envelope.
+* **Wavelength sensitivity** -- per geometry, both the average slope
+  S = d(lambda)/d(n_a) [nm/RIU] over the band and the *peak local* sensitivity
+  (steepest red-shifting consecutive-pair slope). The corpus envelope is built
+  from reported *peak* sensitivities, so the in-band check compares it against the
+  peak-local value (the average over a low-RI window structurally understates it).
 * **Peak-CL distribution** -- a sanity check on confinement-loss magnitude.
 
 Literature envelope
@@ -195,16 +198,29 @@ def per_geometry_sensitivity(df: pd.DataFrame,
         g = g.sort_values("na")
         n = len(g)
         if n < 2:
-            rows.append((gg, n, np.nan, np.nan, n_drop_band, n_drop_collapse))
+            rows.append((gg, n, np.nan, np.nan, np.nan,
+                         n_drop_band, n_drop_collapse))
             continue
         lam_nm = g["resonance_lam"].to_numpy(dtype=float) * 1000.0
         na = g["na"].to_numpy(dtype=float)
         steps = np.diff(lam_nm)
         monotonic = bool(np.all(steps >= -crit.mono_tol_nm))
+        # Average slope over the band (linear fit) -- a summary number.
         sens = float(np.polyfit(na, lam_nm, 1)[0])
-        rows.append((gg, n, monotonic, sens, n_drop_band, n_drop_collapse))
+        # Peak LOCAL sensitivity = steepest red-shifting consecutive-pair slope.
+        # This is the per-geometry analog of a paper's reported MAX sensitivity
+        # (dlambda/dn_a rises toward the top of the band, so the average
+        # understates it), which is what the corpus band is built from -- so the
+        # in-band check compares like with like. Falls back to the steepest step
+        # if none are red-shifting (a flat/blue geometry; it will be out of band).
+        pair_slopes = steps / np.diff(na)
+        pos = pair_slopes[pair_slopes > 0]
+        sens_max_local = float(pos.max()) if pos.size else float(pair_slopes.max())
+        rows.append((gg, n, monotonic, sens, sens_max_local,
+                     n_drop_band, n_drop_collapse))
     return pd.DataFrame(rows, columns=["geometry_group", "n_usable_na",
                                        "monotonic", "sens_nm_per_riu",
+                                       "sens_max_local_nm_per_riu",
                                        "n_dropped_band", "n_dropped_collapse"])
 
 
@@ -213,8 +229,10 @@ def sensitivity_summary(geo: pd.DataFrame, crit: AcceptanceCriteria) -> dict:
     n_det = int(len(determinable))
     mono = determinable[determinable["monotonic"] == True]       # noqa: E712
     n_mono = int(len(mono))
-    in_band = mono[(mono["sens_nm_per_riu"] >= crit.sens_lo) &
-                   (mono["sens_nm_per_riu"] <= crit.sens_hi)]
+    # The corpus band is reported *peak* sensitivities, so compare it against each
+    # geometry's *peak local* sensitivity (not the band-average slope).
+    spk = mono["sens_max_local_nm_per_riu"]
+    in_band = mono[(spk >= crit.sens_lo) & (spk <= crit.sens_hi)]
     s = mono["sens_nm_per_riu"]
     return {
         "n_geometries_determinable": n_det,
@@ -225,6 +243,8 @@ def sensitivity_summary(geo: pd.DataFrame, crit: AcceptanceCriteria) -> dict:
         "sens_median": float(s.median()) if n_mono else float("nan"),
         "sens_min": float(s.min()) if n_mono else float("nan"),
         "sens_max": float(s.max()) if n_mono else float("nan"),
+        "sens_peak_median": float(spk.median()) if n_mono else float("nan"),
+        "sens_peak_max": float(spk.max()) if n_mono else float("nan"),
         "n_dropped_band": (int(geo["n_dropped_band"].sum())
                            if "n_dropped_band" in geo else 0),
         "n_dropped_collapse": (int(geo["n_dropped_collapse"].sum())
@@ -333,9 +353,11 @@ def format_report(report: QCReport, gate: GateResult,
              % (se["n_monotonic"], se["n_geometries_determinable"],
                 100 * se["monotonic_frac"]))
     L.append("Sensitivity over monotonic geoms [nm/RIU]: "
-             "median %.0f (min %.0f, max %.0f)"
-             % (se["sens_median"], se["sens_min"], se["sens_max"]))
-    L.append("  in corpus band [%.0f-%.0f nm/RIU]: %d/%d (%.1f%%)"
+             "avg-slope median %.0f (min %.0f, max %.0f); "
+             "peak-local median %.0f (max %.0f)"
+             % (se["sens_median"], se["sens_min"], se["sens_max"],
+                se["sens_peak_median"], se["sens_peak_max"]))
+    L.append("  peak-local in corpus band [%.0f-%.0f nm/RIU]: %d/%d (%.1f%%)"
              % (crit.sens_lo, crit.sens_hi, se["n_in_band"], se["n_monotonic"],
                 100 * se["in_band_frac"]))
     if cl.get("n"):

@@ -124,6 +124,28 @@ def test_family_cl_floor_spares_uniformly_weak_geometry():
     assert row["n_dropped_collapse"] == 0 and row["n_usable_na"] == 3
 
 
+# Three in-band n_a (NA[:3] = 1.33, 1.355, 1.38; d(na)=0.025) with the red-shift
+# accelerating toward the top: +2 nm then +53 nm. Average slope is below the
+# corpus floor, peak local slope (53 nm / 0.025 = 2120 nm/RIU) is above it.
+_RISING = [1.400, 1.402, 1.455]
+
+
+def test_peak_local_sensitivity_beats_average_for_rising_sensor():
+    row = per_geometry_sensitivity(_geom("g0", _RISING), AcceptanceCriteria()).iloc[0]
+    assert row["monotonic"] == True                                  # noqa: E712
+    assert row["sens_nm_per_riu"] < 2004                             # avg understates
+    assert row["sens_max_local_nm_per_riu"] == pytest.approx(53 / 0.025, rel=1e-3)
+    assert row["sens_max_local_nm_per_riu"] > 2004                   # peak is in band
+
+
+def test_in_band_gate_uses_peak_local_not_average():
+    # 10 rising-sensor geoms: avg-slope out of band, peak-local in band -> PASS.
+    df = pd.concat([_geom("g%02d" % i, _RISING) for i in range(10)], ignore_index=True)
+    gate = evaluate_gate(build_report(df))
+    band = next(c for c in gate.checks if c.name == "in_band_frac")
+    assert band.ok is True and band.value == pytest.approx(1.0)
+
+
 def test_untrustworthy_rows_excluded_from_usable():
     crit = AcceptanceCriteria()
     # All n_a resolved but none trustworthy -> no usable pairs -> undeterminable.
