@@ -157,11 +157,15 @@ def clear_stale_lock(shard_dir: str) -> bool:
 # --------------------------------------------------------------------------- #
 def build_shard_command(out: str, geom_idxs: list[int], *, mph: str, n_geom: int,
                         na: str, cores: int, n_zoom: int, zoom_half_width: float,
+                        sampling: str = "stratified", seed: int = 42,
                         comsol_bin: str = DEFAULT_COMSOL_BIN,
                         py: str = None, script: str = None) -> str:
     """The bash wrapper for one detached shard. It records its own PID in
     ``shard.lock`` and removes it on exit (so a crash leaves a stale, not a live,
-    lock), prepends the COMSOL bin to PATH, and appends to the shard's run.out."""
+    lock), prepends the COMSOL bin to PATH, and appends to the shard's run.out.
+
+    ``sampling``/``seed`` are passed to every shard so all shards reconstruct the
+    SAME geometry list and each ``--geoms`` index means the same geometry."""
     py = py or os.path.join(REPO_ROOT, ".venv", "bin", "python")
     script = script or os.path.join(REPO_ROOT, "pipelines", "scout_datagen.py")
     lock = os.path.join(out, LOCK)
@@ -169,9 +173,10 @@ def build_shard_command(out: str, geom_idxs: list[int], *, mph: str, n_geom: int
     idxs = ",".join(str(i) for i in geom_idxs)
     inner = (
         "%s %s --mph %s --out %s --n-geom %d --geoms %s --na %s "
-        "--cores %d --n-zoom %d --zoom-half-width %g"
+        "--cores %d --n-zoom %d --zoom-half-width %g --sampling %s --seed %d"
         % (shlex.quote(py), shlex.quote(script), shlex.quote(mph),
-           shlex.quote(out), n_geom, idxs, na, cores, n_zoom, zoom_half_width)
+           shlex.quote(out), n_geom, idxs, na, cores, n_zoom, zoom_half_width,
+           shlex.quote(sampling), seed)
     )
     return (
         "echo $$ > %s; trap 'rm -f %s' EXIT INT TERM; export PATH=%s:$PATH; %s >> %s 2>&1"
@@ -196,8 +201,12 @@ def load_manifest(root: str) -> dict | None:
 
 
 def _core_params(m: dict) -> tuple:
+    # sampling/seed are core: mixing them would remap every geometry index and
+    # corrupt a resumed/merged dataset, so they gate manifest compatibility too.
+    # (.get defaults keep pre-sampling manifests comparable to a matching rerun.)
     return (m.get("n_geom"), m.get("na"), os.path.abspath(m.get("mph", "")),
-            m.get("n_shards"), m.get("cores_per_shard"))
+            m.get("n_shards"), m.get("cores_per_shard"),
+            m.get("sampling", "pilot"), m.get("seed", 42))
 
 
 def check_manifest_compatible(root: str, new: dict) -> str | None:
@@ -258,7 +267,8 @@ def _shard_finished(shard_dir: str) -> bool:
 
 
 def launch(root, mph, n_geom, na, n_shards, cores_per_shard, n_zoom,
-           zoom_half_width, comsol_bin=DEFAULT_COMSOL_BIN, force=False,
+           zoom_half_width, sampling="stratified", seed=42,
+           comsol_bin=DEFAULT_COMSOL_BIN, force=False,
            nproc=None, avail_ram_gb=None, per_shard_ram_gb=3.0, dry_run=False,
            log=print):
     """Partition, write/verify the manifest, and (re)launch dead/unstarted shards.
@@ -287,7 +297,8 @@ def launch(root, mph, n_geom, na, n_shards, cores_per_shard, n_zoom,
             log("shard%02d -> %s  geoms=%s" % (i, d, parts[i]))
             log("   cmd: " + build_shard_command(
                 d, parts[i], mph=mph, n_geom=n_geom, na=na, cores=cores_per_shard,
-                n_zoom=n_zoom, zoom_half_width=zoom_half_width, comsol_bin=comsol_bin))
+                n_zoom=n_zoom, zoom_half_width=zoom_half_width,
+                sampling=sampling, seed=seed, comsol_bin=comsol_bin))
         log("(dry run -- nothing spawned, no manifest written)")
         return {"dry_run": True, "n_shards": n_shards, "shards":
                 [{"id": i, "geom_indices": parts[i]} for i in range(n_shards)]}
@@ -297,6 +308,7 @@ def launch(root, mph, n_geom, na, n_shards, cores_per_shard, n_zoom,
         "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         "mph": os.path.abspath(mph), "n_geom": n_geom, "na": na,
         "n_shards": n_shards, "cores_per_shard": cores_per_shard,
+        "sampling": sampling, "seed": seed,
         "n_zoom": n_zoom, "zoom_half_width": zoom_half_width,
         "shards": [{"id": i, "out": shard_dirs(root, n_shards)[i],
                     "geom_indices": parts[i]} for i in range(n_shards)],
@@ -322,6 +334,7 @@ def launch(root, mph, n_geom, na, n_shards, cores_per_shard, n_zoom,
         cmd = build_shard_command(d, parts[i], mph=mph, n_geom=n_geom, na=na,
                                   cores=cores_per_shard, n_zoom=n_zoom,
                                   zoom_half_width=zoom_half_width,
+                                  sampling=sampling, seed=seed,
                                   comsol_bin=comsol_bin)
         proc = subprocess.Popen(
             ["bash", "-c", cmd], cwd=REPO_ROOT, stdin=subprocess.DEVNULL,
@@ -390,6 +403,11 @@ def main(argv=None):
     lp.add_argument("--na", default="1.33,1.3475,1.365,1.3825,1.40")
     lp.add_argument("--shards", type=int, required=True)
     lp.add_argument("--cores-per-shard", type=int, required=True)
+    lp.add_argument("--sampling", choices=("pilot", "stratified"), default="stratified",
+                    help="stratified = pitch-weighted toward the productive sub-region "
+                         "(scale-up default); pilot = uniform full-box Sobol")
+    lp.add_argument("--seed", type=int, default=42,
+                    help="Sobol seed (recorded in the manifest; gates resume compat)")
     lp.add_argument("--n-zoom", type=int, default=51)
     lp.add_argument("--zoom-half-width", type=float, default=0.25)
     lp.add_argument("--comsol-bin", default=DEFAULT_COMSOL_BIN)
@@ -412,6 +430,7 @@ def main(argv=None):
     if args.cmd == "launch":
         launch(args.root, args.mph, args.n_geom, args.na, args.shards,
                args.cores_per_shard, args.n_zoom, args.zoom_half_width,
+               sampling=args.sampling, seed=args.seed,
                comsol_bin=args.comsol_bin, force=args.force,
                per_shard_ram_gb=args.per_shard_ram_gb, dry_run=args.dry_run)
         if not args.dry_run:

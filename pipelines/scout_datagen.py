@@ -164,6 +164,12 @@ def main(argv=None):
     ap.add_argument("--geoms", default=None,
                     help="comma-separated geometry indices to run (default: all n-geom); "
                          "e.g. '3,5,9' to re-run only those Sobol points")
+    ap.add_argument("--sampling", choices=("pilot", "stratified"), default="pilot",
+                    help="pilot = uniform Sobol over the full box (pilot/shakedown "
+                         "comparability); stratified = pitch-weighted toward the "
+                         "productive sub-region (scale-up, see geometry_sampling.py)")
+    ap.add_argument("--seed", type=int, default=42,
+                    help="Sobol seed (must match across a resumed/sharded run)")
     ap.add_argument("--na", default="1.33,1.36,1.39")
     # Zoom = the dense UNIFORM training spectrum over each located window (label A).
     ap.add_argument("--n-zoom", type=int, default=51,
@@ -191,7 +197,12 @@ def main(argv=None):
         manifest = tier1.build_manifest()
         q.register_model(conn, "tier1", args.mph, manifest)
 
-        geoms = pilot_geometries(args.n_geom)
+        if args.sampling == "stratified":
+            from pipelines.geometry_sampling import stratified_geometries
+            geoms = stratified_geometries(args.n_geom, seed=args.seed)
+            log("geometry sampling: stratified (pitch-weighted), seed %d" % args.seed)
+        else:
+            geoms = pilot_geometries(args.n_geom, seed=args.seed)
         if args.geoms:
             idxs = {int(x) for x in args.geoms.split(",")}
             geoms = [g for i, g in enumerate(geoms) if i in idxs]
