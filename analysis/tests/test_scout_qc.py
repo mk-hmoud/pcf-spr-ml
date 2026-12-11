@@ -74,9 +74,54 @@ def test_sensitivity_slope_and_monotonic_flag():
 def test_non_monotonic_geometry_flagged():
     crit = AcceptanceCriteria()
     lams = _linear(5.0)
-    lams[-1] = lams[0] - 0.1                         # last n_a blue-shifts hard
+    lams[2] = lams[0] - 0.1       # an IN-BAND n_a (1.38) blue-shifts hard
     geo = per_geometry_sensitivity(_geom("g0", lams), crit)
     assert geo.iloc[0]["monotonic"] == False         # noqa: E712
+
+
+# --------------------------------------------------------------------------- #
+# Operating-band cap + family-CL floor (the gate recalibration)
+# --------------------------------------------------------------------------- #
+def test_defaults_are_operating_band():
+    crit = AcceptanceCriteria()
+    assert crit.na_operating_max == pytest.approx(1.40)
+    assert crit.min_family_cl_frac == pytest.approx(0.20)
+
+
+def test_operating_band_cap_excludes_high_na():
+    # Clean red-shift over the in-band n_a (1.33,1.355,1.38) but the 1.405/1.43
+    # points blue-shift hard (the SPR has collapsed above the operating band).
+    lams = _linear(5.0)
+    lams[3] = lams[0] - 0.2      # na=1.405 jumps blue
+    lams[4] = lams[0] - 0.3      # na=1.43  jumps bluer
+    df = _geom("g0", lams)
+    # With the default 1.40 cap the out-of-band pairs are excluded -> monotonic.
+    row = per_geometry_sensitivity(df, AcceptanceCriteria()).iloc[0]
+    assert row["monotonic"] == True                  # noqa: E712
+    assert row["n_usable_na"] == 3 and row["n_dropped_band"] == 2
+    # Scoring every n_a (legacy) -> the blue jumps make it non-monotonic.
+    legacy = AcceptanceCriteria(na_operating_max=2.0, min_family_cl_frac=0.0)
+    assert per_geometry_sensitivity(df, legacy).iloc[0]["monotonic"] == False  # noqa: E712
+
+
+def test_family_cl_floor_drops_collapsed_in_band_peak():
+    # Strong red-shift at 1.33/1.355 but an in-band (1.38) pair whose CL collapsed
+    # to 4% of the family max AND sits at a wrong (blue) wavelength -> dropped as
+    # a decoupled non-SPR feature, so the geometry scores monotonic on the rest.
+    lams = _linear(5.0)[:3]
+    lams[2] = lams[0] - 0.1                          # the collapsed pair blue-shifts
+    df = _geom("g0", lams, cl=[80000.0, 80000.0, 3000.0])
+    row = per_geometry_sensitivity(df, AcceptanceCriteria()).iloc[0]
+    assert row["n_dropped_collapse"] == 1 and row["n_usable_na"] == 2
+    assert row["monotonic"] == True                  # noqa: E712
+
+
+def test_family_cl_floor_spares_uniformly_weak_geometry():
+    # All three in-band pairs are weak but comparable (relative floor) -> none
+    # dropped; a uniformly-weak but real sensor is not gated away.
+    df = _geom("g0", _linear(5.0)[:3], cl=[900.0, 850.0, 800.0])
+    row = per_geometry_sensitivity(df, AcceptanceCriteria()).iloc[0]
+    assert row["n_dropped_collapse"] == 0 and row["n_usable_na"] == 3
 
 
 def test_untrustworthy_rows_excluded_from_usable():

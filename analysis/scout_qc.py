@@ -13,7 +13,13 @@ What it measures
   For an older dataset without that column it falls back to ``status==resolved``
   and flags core-ness QC as unavailable.
 * **Monotonic red-shift** -- per geometry, the SPR resonance must red-shift with
-  increasing n_a (the sensing mechanism). Fraction of geometries that do.
+  increasing n_a (the sensing mechanism). Fraction of geometries that do. Scored
+  only inside the sensor operating band (``na <= na_operating_max``, default 1.40
+  = corpus-median upper analyte RI): above it the external-gold-ring SPR decouples
+  and collapses in place (it does NOT red-shift out of the window -- confirmed by
+  a wide-lambda diagnostic to 3.0 um; see docs/lambda-window-scope.md), so those
+  pairs are out of spec by design, not gate failures. A within-geometry family-CL
+  floor additionally drops decoupled (high core_frac but non-SPR) pairs.
 * **Wavelength sensitivity** -- per geometry, S = d(lambda)/d(n_a) [nm/RIU], and
   the fraction falling inside the literature envelope.
 * **Peak-CL distribution** -- a sanity check on confinement-loss magnitude.
@@ -98,6 +104,21 @@ class AcceptanceCriteria:
     # A geometry's resonances count as monotonic if no step red->blue exceeds this
     # (sub-step numerical wiggles are not real reversals).
     mono_tol_nm: float = 1.0
+    # Sensor operating band. Analyte RI above this is outside the device's sensing
+    # window: the external-gold-ring SPR decouples (collapses in place, does NOT
+    # red-shift out of range) above ~1.40, which is also the corpus-median upper
+    # analyte RI across the field (N=331; see docs/lambda-window-scope.md). Pairs
+    # with n_a above this are EXCLUDED from the monotonic/sensitivity scoring --
+    # they are out of spec by design, not gate failures. Set high (e.g. 2.0) to
+    # score every n_a (legacy behaviour).
+    na_operating_max: float = 1.40
+    # Within one geometry, a resolved pair whose peak CL has collapsed below this
+    # fraction of that geometry's brightest kept pair is a decoupled/non-SPR
+    # feature (typically high core_frac but no anti-crossing -- core-trustworthy
+    # yet NOT the sensing resonance), so it is dropped from the scoring. The floor
+    # is relative, so it spares a uniformly-weak geometry and only fires on a true
+    # in-geometry collapse. 0 disables (legacy behaviour).
+    min_family_cl_frac: float = 0.20
 
 
 # --------------------------------------------------------------------------- #
@@ -141,26 +162,50 @@ def core_trustworthy_summary(df: pd.DataFrame) -> dict:
 
 def per_geometry_sensitivity(df: pd.DataFrame,
                              crit: AcceptanceCriteria) -> pd.DataFrame:
-    """Per geometry over its *usable* pairs: monotonic red-shift flag and the
-    linear wavelength sensitivity S=d(lambda)/d(n_a) [nm/RIU]. Geometries with
-    fewer than 2 usable n_a get monotonic=NaN (undeterminable)."""
+    """Per geometry over its *scored* pairs: monotonic red-shift flag and the
+    linear wavelength sensitivity S=d(lambda)/d(n_a) [nm/RIU].
+
+    A pair is scored iff it is usable (resolved AND core-trustworthy) AND inside
+    the sensor operating band (``na <= na_operating_max``) AND its peak CL has not
+    collapsed below ``min_family_cl_frac`` of the geometry's brightest kept pair.
+    Geometries left with fewer than 2 scored n_a get monotonic=NaN (undeterminable).
+    ``n_dropped_band`` / ``n_dropped_collapse`` record what each filter removed."""
     usable, _ = _usable_mask(df)
-    u = df[usable]
+    u = df[usable].copy()
+    u["na"] = u["na"].astype(float)
     rows = []
-    for gg, g in u.groupby("geometry_group"):
+    for gg, g_all in u.groupby("geometry_group"):
+        g = g_all.sort_values("na")
+        # 1) operating-band cap -- high-n_a pairs are out of the sensing window.
+        in_band = g["na"] <= crit.na_operating_max + 1e-9
+        n_drop_band = int((~in_band).sum())
+        g = g[in_band]
+        # 2) family-CL floor -- drop collapsed/decoupled (non-SPR) pairs.
+        n_drop_collapse = 0
+        if not g.empty:
+            cl = pd.to_numeric(g["cl_db_per_m"], errors="coerce")
+            g = g[cl.notna()]
+            cl = pd.to_numeric(g["cl_db_per_m"], errors="coerce")
+            if crit.min_family_cl_frac > 0 and not g.empty:
+                fam_max = float(cl.max())
+                if fam_max > 0:
+                    keep = cl >= crit.min_family_cl_frac * fam_max
+                    n_drop_collapse = int((~keep).sum())
+                    g = g[keep]
         g = g.sort_values("na")
-        lam_nm = g["resonance_lam"].to_numpy(dtype=float) * 1000.0
-        na = g["na"].to_numpy(dtype=float)
         n = len(g)
         if n < 2:
-            rows.append((gg, n, np.nan, np.nan))
+            rows.append((gg, n, np.nan, np.nan, n_drop_band, n_drop_collapse))
             continue
+        lam_nm = g["resonance_lam"].to_numpy(dtype=float) * 1000.0
+        na = g["na"].to_numpy(dtype=float)
         steps = np.diff(lam_nm)
         monotonic = bool(np.all(steps >= -crit.mono_tol_nm))
         sens = float(np.polyfit(na, lam_nm, 1)[0])
-        rows.append((gg, n, monotonic, sens))
+        rows.append((gg, n, monotonic, sens, n_drop_band, n_drop_collapse))
     return pd.DataFrame(rows, columns=["geometry_group", "n_usable_na",
-                                       "monotonic", "sens_nm_per_riu"])
+                                       "monotonic", "sens_nm_per_riu",
+                                       "n_dropped_band", "n_dropped_collapse"])
 
 
 def sensitivity_summary(geo: pd.DataFrame, crit: AcceptanceCriteria) -> dict:
@@ -180,6 +225,10 @@ def sensitivity_summary(geo: pd.DataFrame, crit: AcceptanceCriteria) -> dict:
         "sens_median": float(s.median()) if n_mono else float("nan"),
         "sens_min": float(s.min()) if n_mono else float("nan"),
         "sens_max": float(s.max()) if n_mono else float("nan"),
+        "n_dropped_band": (int(geo["n_dropped_band"].sum())
+                           if "n_dropped_band" in geo else 0),
+        "n_dropped_collapse": (int(geo["n_dropped_collapse"].sum())
+                               if "n_dropped_collapse" in geo else 0),
     }
 
 
@@ -276,6 +325,10 @@ def format_report(report: QCReport, gate: GateResult,
     else:
         L.append("  core-trustworthy: UNAVAILABLE (dataset predates the core-ness gate)")
     L.append("")
+    L.append("Scoring band: n_a <= %.3f (operating window); family-CL floor %.0f%% "
+             "[excluded %d out-of-band + %d collapsed pairs]"
+             % (crit.na_operating_max, 100 * crit.min_family_cl_frac,
+                se.get("n_dropped_band", 0), se.get("n_dropped_collapse", 0)))
     L.append("Monotonic red-shift: %d/%d geometries (%.1f%%)"
              % (se["n_monotonic"], se["n_geometries_determinable"],
                 100 * se["monotonic_frac"]))
@@ -305,6 +358,12 @@ def main(argv=None):
     ap.add_argument("--min-core-frac", type=float, default=0.90)
     ap.add_argument("--min-monotonic-frac", type=float, default=0.90)
     ap.add_argument("--min-in-band-frac", type=float, default=0.80)
+    ap.add_argument("--na-operating-max", type=float, default=1.40,
+                    help="score monotonic/sensitivity only for n_a <= this "
+                         "(sensor operating band; default 1.40 = corpus median)")
+    ap.add_argument("--min-family-cl-frac", type=float, default=0.20,
+                    help="drop resolved pairs whose peak CL < this fraction of the "
+                         "geometry's brightest kept pair (collapsed/non-SPR; 0 disables)")
     ap.add_argument("--refresh-band-from", default=None,
                     help="corpus ranges.jsonl to recompute the sensitivity band from")
     ap.add_argument("--per-geometry", action="store_true",
@@ -321,7 +380,9 @@ def main(argv=None):
     crit = AcceptanceCriteria(min_core_trustworthy_frac=args.min_core_frac,
                               min_monotonic_frac=args.min_monotonic_frac,
                               min_in_band_frac=args.min_in_band_frac,
-                              sens_lo=lo, sens_hi=hi)
+                              sens_lo=lo, sens_hi=hi,
+                              na_operating_max=args.na_operating_max,
+                              min_family_cl_frac=args.min_family_cl_frac)
     df = pd.read_csv(args.results_csv)
     report = build_report(df, crit)
     gate = evaluate_gate(report, crit)

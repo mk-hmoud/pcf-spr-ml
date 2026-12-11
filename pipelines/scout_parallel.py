@@ -382,7 +382,12 @@ def main(argv=None):
     lp.add_argument("--root", required=True)
     lp.add_argument("--mph", required=True)
     lp.add_argument("--n-geom", type=int, required=True)
-    lp.add_argument("--na", default="1.33,1.355,1.38,1.405,1.43")
+    # Operating band only: the external-gold-ring SPR decouples above n_a~1.40
+    # (corpus-median upper analyte RI; the resonance collapses in place rather
+    # than red-shifting out -- see docs/lambda-window-scope.md), so sampling above
+    # it just produces non-sensing/non-monotonic labels. Five evenly-spaced points
+    # across [1.33, 1.40].
+    lp.add_argument("--na", default="1.33,1.3475,1.365,1.3825,1.40")
     lp.add_argument("--shards", type=int, required=True)
     lp.add_argument("--cores-per-shard", type=int, required=True)
     lp.add_argument("--n-zoom", type=int, default=51)

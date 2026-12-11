@@ -378,3 +378,64 @@ unaffected; for any future multi-resonance geometry the fallback is the
 core-branch loss-peak extractor used for Li (per λ, max CL among modes with
 `0.15 < core_frac < 0.95`). Folding that into `validate()`/the tracker is a
 separate follow-up.
+
+## Status update — 2026-12-11 (operating band fixed to the sensing window)
+
+**Context.** The 40-geometry `scout_shakedown3` run (first with the core-ness
+accept gate, `na ∈ {1.33,1.355,1.38,1.405,1.43}`) failed the `scout_qc`
+acceptance gate: core-trustworthy jumped to 100% (the gate fix worked) but
+monotonic-red-shift was only 45% and **0 of 40 geometries resolved a core mode at
+n_a = 1.43**. The open "advisor Q2" above (does the resonance leave the window, or
+collapse in place, at high analyte index?) is now **answered empirically**.
+
+**Wide-λ diagnostic (sweep extended to 3.0 µm, past the 2.2 µm contract).** Three
+geometries × n_a {1.33, 1.405, 1.43}, materials valid well past 2.2 µm (Malitson
+silica to 6.7 µm; gold Drude-Lorentz analytic; analyte `na²` non-dispersive):
+
+- **COLLAPSE-IN-PLACE, not red-shift-out.** For normal sensing geoms (g01 p=2.50,
+  g06 p=2.57) the SPR is strong + in-band at n_a=1.33 (~1.47 µm, 76k/8k dB/m, with
+  the core_frac *dip* of a real anti-crossing), collapses to ~1–7 % of that by
+  1.405, and is gone by 1.43. The 2.2→3.0 µm region is a **rising PML/radiation
+  background** (high core_frac, no anti-crossing), **not** a hidden resonance —
+  so extending the red contract limit would NOT recover it. g06's apparent
+  "34k @ 2.90 µm" was a single-point spike artifact, not a peak.
+- **The collapsed high-n_a humps are high core_frac (0.73–0.93)** → they PASS the
+  core-ness gate. *core-trustworthy ≠ is-the-SPR.* They also squeak past the live
+  5 % family-CL floor (g01 1.405 = 6 % of family max), stay "resolved" at a
+  semi-random λ, and break monotonicity — the real cause of the gate FAIL.
+- **Small-pitch geoms (g27 p=1.82; pilot analog g03) keep strong resonances that
+  BLUE-shift with n_a** (2.04→1.09→1.47 µm). In-band, not a window problem — the
+  documented pathological anomaly; still an advisor / mode-overlap-tracker item.
+
+**Corpus check (is n_a=1.43 even standard?).** `corpus/out/ranges.jsonl`,
+`analyte_ri_max` across N=331 physical records: **median 1.40**; only **24 %**
+reach ≥1.43 (22 % among the gold-metal subset, N=202). So 1.43 is an upper-quartile
+range used by a *different* design class (D-shaped, internal-channel, higher-RI
+chemical/gas targets), not our external-gold-ring solid-core hex. Our sensing band
+(≈1.33–1.40) **matches the field median exactly** — the collapse at ~1.40 is
+standard physics, not a defect.
+
+**Decision & changes.**
+1. **Operating band = [1.33, 1.40].** `pipelines/scout_parallel.py` `--na` default
+   trimmed to `1.33,1.3475,1.365,1.3825,1.40` (5 evenly-spaced, median-aligned).
+   The bounded analyte operating window is a one-line justification in the thesis,
+   grounded in the corpus — not a limitation to hide.
+2. **Gate recalibrated** (`analysis/scout_qc.py`): `AcceptanceCriteria` gains
+   `na_operating_max=1.40` (pairs above it are out of spec by design, excluded
+   from monotonic/sensitivity scoring, not counted as failures) and
+   `min_family_cl_frac=0.20` (within a geometry, drop a pair whose peak CL
+   collapsed below 20 % of its brightest kept pair — a decoupled non-SPR feature;
+   relative, so a uniformly-weak real sensor is spared). Re-scoring shakedown3:
+   **monotonic 45 %→72 %**, core-trustworthy 100 %.
+
+**Residuals after recalibration (NOT label-quality bugs).** Of 36 determinable
+geoms: 26 monotonic, 10 not. The 10 split into ~4 genuine blue-shift anomalies
+(g03/g19/g27/g39, the small-pitch pathology → advisor) and ~6 low-sensitivity
+geoms (<~2000 nm/RIU avg slope) whose few-nm per-step red-shift is near the zoom
+grid resolution, so one step jitters sign. The in-band sensitivity check (50 %)
+compares our *average* slope over a low-RI window against a corpus band built from
+reported *max* sensitivities — structurally biased low; a fairer per-geometry
+sensitivity measure (local slope at the top of the band) is the open follow-up.
+Net: labeling is now trustworthy; the remaining gate shortfall is about the
+**geometry design box** (much of the current Sobol box yields low-sensitivity or
+blue-shift geoms) and the **sensitivity yardstick**, not data quality.
