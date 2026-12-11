@@ -38,6 +38,14 @@ import time
 import numpy as np
 import pandas as pd
 
+# A shard runs this as a bare script (python pipelines/scout_datagen.py), so only
+# this file's dir is on sys.path -- installed packages (analysis/model/simserver)
+# resolve, but sibling source packages (pipelines.*) do not. Put the repo root on
+# the path so the stratified-sampling import below works under bare-script launch.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from analysis.scout_sweep import ScoutConfig, results_frame, run_two_stage
 from model import tier1
 
