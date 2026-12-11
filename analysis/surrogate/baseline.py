@@ -16,11 +16,8 @@ import argparse
 import numpy as np
 from scipy.spatial import cKDTree
 
-from analysis.surrogate.dataset import (
-    FEATURES, TARGETS, build_pointwise, confinement_loss_db_per_m,
-    grouped_split, load_spectra,
-)
-from analysis.surrogate.metrics import physics_report, regression_report
+from analysis.surrogate.dataset import FEATURES, TARGETS
+from analysis.surrogate.evaluate import prepare, print_report, score
 
 
 class Standardizer:
@@ -71,54 +68,21 @@ class KNNRegressor:
         return self.Y_[idx].mean(axis=1)
 
 
-def _eval_model(name, model, Xtr_s, Ytr, Xte_s, test):
-    model.fit(Xtr_s, Ytr)
-    pred = model.predict(Xte_s)
-    reg = regression_report(test[TARGETS].to_numpy(), pred, TARGETS)
-    phys_frame = test[["geometry_group", "na", "lam_um"]].copy()
-    phys_frame["cl_true"] = test["cl_db_per_m"].to_numpy()
-    phys_frame["cl_pred"] = confinement_loss_db_per_m(pred[:, TARGETS.index("neff_imag")],
-                                                      test["lam_um"].to_numpy())
-    phys = physics_report(phys_frame)
-    return reg, phys
-
-
 def evaluate(run_dirs, k: int = 8, seed: int = 42, na_max: float | None = None):
-    raw = load_spectra(run_dirs)
-    pts = build_pointwise(raw, selected_only=True, na_max=na_max)
-    train, val, test = grouped_split(pts, seed=seed)
-    n_geom = pts["geometry_group"].nunique()
+    splits = prepare(run_dirs, na_max=na_max, seed=seed)
+    _, train, val, test = splits
 
     std = Standardizer().fit(train[FEATURES].to_numpy())
-    Xtr_s = std.transform(train[FEATURES].to_numpy())
-    Xte_s = std.transform(test[FEATURES].to_numpy())
+    Xtr_s, Xte_s = std.transform(train[FEATURES].to_numpy()), std.transform(test[FEATURES].to_numpy())
     Ytr = train[TARGETS].to_numpy()
 
     results = {}
     for name, model in [("linear", LinearLeastSquares()), (f"knn(k={k})", KNNRegressor(k))]:
-        results[name] = _eval_model(name, model, Xtr_s, Ytr, Xte_s, test)
-
-    print("=" * 66)
-    print("SURROGATE BASELINE  (grouped by geometry -> unseen-geometry test)")
-    print("=" * 66)
-    print(f"rows: {len(pts)}  geoms: {n_geom}  "
-          f"(train {train['geometry_group'].nunique()} / "
-          f"val {val['geometry_group'].nunique()} / "
-          f"test {test['geometry_group'].nunique()})")
-    if na_max is not None:
-        print(f"operating-band cap: na <= {na_max}")
-    print("accuracy bar to beat (PLOS One 2025): neff R2 0.998 | CL R2 0.961 | sens R2 0.868")
-    for name, (reg, phys) in results.items():
-        print(f"\n-- {name} --")
-        for _, r in reg.iterrows():
-            print(f"  {r['target']:10s} R2={r['r2']:+.4f}  MAE={r['mae']:.3e}  RMSE={r['rmse']:.3e}")
-        print(f"  CL          R2={phys['cl_r2']:+.4f}")
-        print(f"  resonance-lambda MAE {phys['resonance_lam_mae_nm']:.1f} nm  "
-              f"(shared-offset frac {phys['resonance_resid_offset_frac']:.2f}; "
-              f"{phys['n_edge_excluded']} edge-pinned (geom,na) excluded)")
-        print(f"  sensitivity R2={phys['sensitivity_r2']:+.4f}  "
-              f"MAE {phys['sensitivity_mae_nm_per_riu']:.0f} nm/RIU  "
-              f"over {phys['n_geom']} interior-resonance test geoms")
+        model.fit(Xtr_s, Ytr)
+        reg, phys = score(test, model.predict(Xte_s))
+        results[name] = (reg, phys)
+        print_report(f"BASELINE [{name}] (grouped -> unseen-geometry test)", reg, phys,
+                     splits=splits, extra=(f"operating-band cap na<={na_max}" if na_max else ""))
     return results
 
 

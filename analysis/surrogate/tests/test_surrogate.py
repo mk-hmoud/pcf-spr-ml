@@ -4,7 +4,6 @@ Pure synthetic / tiny fixtures -- no COMSOL, no real dataset, so these run in
 milliseconds alongside a live data-generation job.
 """
 import numpy as np
-import pandas as pd
 import pytest
 
 from analysis.surrogate.dataset import (
@@ -15,33 +14,7 @@ from analysis.surrogate.metrics import (
     physics_report, r2_score, regression_report, resonance_wavelengths,
 )
 from analysis.surrogate.baseline import LinearLeastSquares, Standardizer
-
-
-def _raw_spectra(n_geom=6, n_na=3, n_lam=21, seed=0, interior=True):
-    """Fabricate an all-modes-style spectra frame with a single selected branch
-    whose loss is a Gaussian in lambda that red-shifts linearly with na."""
-    rng = np.random.default_rng(seed)
-    rows = []
-    for gi in range(n_geom):
-        p = 1.8 + 0.1 * gi
-        dr = 0.4 + 0.02 * gi
-        tau = 30.0 + gi
-        slope = 2.0 + 0.15 * gi  # per-geometry sensitivity (so sens varies across geoms)
-        for na in np.linspace(1.33, 1.40, n_na):
-            # resonance red-shifts with na; interior keeps it inside the window
-            lam0 = (1.2 if interior else 1.0) + slope * (na - 1.33)
-            lams = np.linspace(1.0, 1.5, n_lam)
-            loss = 0.01 * np.exp(-((lams - lam0) ** 2) / (2 * 0.03 ** 2)) + 1e-5
-            for li, (lam, im) in enumerate(zip(lams, loss)):
-                # two dummy modes + one selected
-                for mode, sel, imag in [(0, False, 1e-6), (1, True, im)]:
-                    rows.append(dict(
-                        geometry_group=f"g{gi:02d}_p{p:.3f}", p=f"{p:.4f}[um]",
-                        dr=dr, tau=f"{tau:.1f}[nm]", na=na, sweep_value=lam,
-                        mode_index=mode, is_selected_mode=sel,
-                        neff_real=1.44 - 0.01 * (lam - 1.0), neff_imag=imag,
-                        core_frac=0.5))
-    return pd.DataFrame(rows)
+from analysis.surrogate._synthetic import synthetic_spectra as _raw_spectra
 
 
 def test_confinement_loss_formula():

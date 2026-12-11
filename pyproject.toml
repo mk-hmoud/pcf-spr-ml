@@ -11,6 +11,11 @@ dependencies = ["psutil", "pydantic", "mph", "jpype1", "numpy", "scipy", "pandas
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx", "fastapi", "uvicorn", "jinja2", "python-multipart", "itsdangerous", "matplotlib"]
+# Step-2 surrogate / Step-3 designer. torch is the production (differentiable) model,
+# xgboost the baseline, scikit-learn a utility dep. On the Blackwell GPU (RTX 5090,
+# sm_120) torch MUST come from the CUDA-12.8 index -- see README "Surrogate (Step 2)":
+#   pip install "torch==2.11.0" --index-url https://download.pytorch.org/whl/cu128
+ml = ["torch>=2.7", "xgboost>=2.0", "scikit-learn>=1.4"]
 
 [tool.setuptools.packages.find]
 where = ["server/src", "."]
