@@ -60,6 +60,14 @@ class ScoutConfig:
     shift: float = 0.30
     max_retries: int = 2
 
+    # Circuit breaker: abort the whole sweep after this many *consecutive* empty
+    # batches (engine returned no eigenmodes). One genuinely-degenerate geometry
+    # emits at most ~2 per n_a (scout + zoom), so a run of empties this long means
+    # the engine itself has died (lost JVM / OOM-killed server / dropped license),
+    # not that the geometries are bad -- keep marching and the sweep would record
+    # hundreds of bogus NO_DATA "completions". Reset to 0 on any non-empty batch.
+    max_consecutive_empty: int = 10
+
     # Stage 2 -- zoom (fine, focused).
     zoom_half_width: float = 0.15
     n_zoom: int = 19
@@ -106,6 +114,14 @@ NON_CORE = "non_core"
 # a failed solve. The (geom, na) is recorded with this status and the sweep moves
 # on, rather than crashing the whole shard on an empty read (see run_two_stage).
 NO_DATA = "no_data"
+
+
+class EngineDeadError(RuntimeError):
+    """Raised by the circuit breaker when too many consecutive batches come back
+    empty -- the solve engine has almost certainly died (lost JVM, OOM-killed
+    server, dropped license), so the sweep aborts instead of recording a flood of
+    bogus NO_DATA "completions" that would falsely mark geometries as done. The
+    in-flight geometry is *not* checkpointed, so a resumed run re-attempts it."""
 
 
 # --------------------------------------------------------------------------- #
@@ -337,6 +353,10 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
     cfg = cfg or ScoutConfig()
     done_geoms = done_geoms or set()
     out: list[ScoutResult] = []
+    # Circuit breaker state: consecutive empty batches across the whole run. A
+    # live engine resets this on every non-empty batch; only a dead engine can
+    # drive it past the threshold (see EngineDeadError / cfg.max_consecutive_empty).
+    consecutive_empty = 0
 
     # Ascending n_a: seed from low to high n_a, the physical red-shift direction,
     # so the anchor (chosen off-resonance for the lower n_a) stays off-resonance
@@ -365,8 +385,16 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
                 attempts += 1
                 tl = track_and_locate(df, cfg, seed=na_seed)
                 if (g["geometry_group"], na) not in tl:
+                    consecutive_empty += 1
+                    if consecutive_empty >= cfg.max_consecutive_empty:
+                        raise EngineDeadError(
+                            "%d consecutive empty batches (last: %s n_a=%g scout) "
+                            "-- engine is dead, aborting before recording bogus "
+                            "NO_DATA completions"
+                            % (consecutive_empty, g["geometry_group"], na))
                     no_data = True   # engine returned no eigenmodes for this batch
                     break
+                consecutive_empty = 0   # a non-empty batch -> the engine is alive
                 loc, scout_track = tl[(g["geometry_group"], na)]
                 plan = plan_next(loc, window, cfg, retries_done=attempts - 1)
                 if plan.action is Action.RETRY:
@@ -389,6 +417,13 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
                 seed = branch_seed_from_track(scout_track)
                 zl = locate_resonances(zdf, cfg, seed=seed)
                 if (g["geometry_group"], na) not in zl:
+                    consecutive_empty += 1
+                    if consecutive_empty >= cfg.max_consecutive_empty:
+                        raise EngineDeadError(
+                            "%d consecutive empty batches (last: %s n_a=%g zoom) "
+                            "-- engine is dead, aborting before recording bogus "
+                            "NO_DATA completions"
+                            % (consecutive_empty, g["geometry_group"], na))
                     geom_results.append(ScoutResult(
                         geometry_group=g["geometry_group"], na=na, status=NO_DATA,
                         scout_lam=plan.center, attempts=attempts,
@@ -398,6 +433,7 @@ def run_two_stage(geometries, na_values, solve_fn, cfg: ScoutConfig = None,
                             scout_track.max_residual <= cfg.tracker.residual_warn:
                         na_seed = branch_seed_from_track(scout_track)
                     continue   # next n_a
+                consecutive_empty = 0   # a non-empty zoom batch -> engine is alive
                 zloc = zl[(g["geometry_group"], na)]
                 # Core-ness gate (fix #2): a zoomed peak is a trustworthy sensing
                 # resonance only if the zoom anchored on a genuine core mode (seed

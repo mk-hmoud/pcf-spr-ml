@@ -13,6 +13,7 @@ import pytest
 
 from analysis.mode_tracker import TrackerConfig
 from analysis.scout_sweep import (
+    EngineDeadError,
     NON_CORE,
     NO_DATA,
     WEAK_RESONANCE,
@@ -257,6 +258,52 @@ def test_empty_batch_does_not_stop_the_rest_of_the_family():
     by_na = {r.na: r.status for r in res}
     assert by_na[1.36] == NO_DATA
     assert by_na[1.33] == "resolved" and by_na[1.39] == "resolved"
+
+
+# --------------------------------------------------------------------------- #
+# Circuit breaker: a *dead* engine (every batch empty) must abort, not march on
+# recording bogus NO_DATA "completions" for the whole geometry set.
+# --------------------------------------------------------------------------- #
+def _geoms(n):
+    return [{"geometry_group": "g%02d" % i, "p": 2.1, "dr": 0.68, "tau": 54.0}
+            for i in range(n)]
+
+
+def test_circuit_breaker_trips_when_engine_is_dead():
+    # Every batch empty (engine died): abort after max_consecutive_empty, instead
+    # of recording NO_DATA for all 5 geometries.
+    cfg = ScoutConfig(max_consecutive_empty=3)
+    with pytest.raises(EngineDeadError):
+        run_two_stage(_geoms(5), [1.33], _empty_solver, cfg)
+
+
+def test_circuit_breaker_does_not_checkpoint_the_inflight_geometry():
+    # When it trips, the geometry in flight must NOT be checkpointed, so a resumed
+    # run re-attempts it (only the geometries fully done before the trip persist).
+    cfg = ScoutConfig(max_consecutive_empty=3)
+    done = []
+    with pytest.raises(EngineDeadError):
+        run_two_stage(_geoms(5), [1.33], _empty_solver, cfg,
+                      on_geom_done=lambda gg, r, s: done.append(gg))
+    # g00, g01 each emit one empty (c=1,2); g02's empty hits c=3 and raises
+    # before its family finishes -> only g00, g01 were checkpointed.
+    assert done == ["g00", "g01"]
+
+
+def test_circuit_breaker_resets_on_a_live_batch():
+    # Empties interleaved with real solves (a live engine with the occasional
+    # genuinely-degenerate geometry) never reach the threshold -> no abort.
+    cfg = ScoutConfig(max_consecutive_empty=3)
+
+    def solver(jobs):
+        gg = jobs[0]["geometry_group"]
+        if int(gg[1:]) % 2 == 1:                 # odd geometries: empty
+            return pd.DataFrame(columns=_EMPTY_COLS)
+        return _make_solver(1.5)(jobs)           # even geometries: resolve
+
+    res = run_two_stage(_geoms(6), [1.33], solver, cfg)   # must not raise
+    by_geom = {r.geometry_group: r.status for r in res}
+    assert by_geom["g00"] == "resolved" and by_geom["g01"] == NO_DATA
 
 
 def test_done_geoms_skips_geometry_entirely():
