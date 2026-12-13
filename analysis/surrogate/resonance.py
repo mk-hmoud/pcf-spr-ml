@@ -186,6 +186,31 @@ class ResonanceMLP:
             out = self.net_(Xs).cpu().numpy()
         return self.ys_.inv(out)
 
+    def save(self, path):
+        import torch
+        torch.save({"kind": "resonance_mlp", "features": RES_FEATURES,
+                    "targets": RES_TARGETS, "cfg": dict(self.cfg),
+                    "net": {k: v.detach().cpu() for k, v in self.net_.state_dict().items()},
+                    "xs": (self.xs_.m_, self.xs_.s_),
+                    "ys": (self.ys_.m_, self.ys_.s_),
+                    "best_val": getattr(self, "best_val_", None)}, path)
+
+    @classmethod
+    def load(cls, path, device=None):
+        import torch
+        blob = torch.load(path, map_location="cpu", weights_only=False)
+        if blob.get("kind") != "resonance_mlp":
+            raise ValueError(f"{path} is not a resonance MLP ({blob.get('kind')})")
+        self = cls.__new__(cls)
+        self.cfg = dict(blob["cfg"])
+        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.net_ = self._build(len(RES_FEATURES), len(RES_TARGETS)).to(self.device)
+        self.net_.load_state_dict({k: v.to(self.device) for k, v in blob["net"].items()})
+        self.xs_ = _ResScaler(); self.xs_.m_, self.xs_.s_ = blob["xs"]
+        self.ys_ = _ResScaler(); self.ys_.m_, self.ys_.s_ = blob["ys"]
+        self.best_val_ = blob.get("best_val")
+        return self
+
 
 class GBMResonance:
     """Gradient-boosted-tree baseline (one regressor per target). Not

@@ -21,9 +21,12 @@ import pandas as pd
 from analysis.surrogate.dataset import FEATURES, SENSING_NA_MAX
 from analysis.surrogate.evaluate import BAR, score
 
-#: headline metrics aggregated across folds
-FOLD_METRICS = ["neff_real_r2", "neff_imag_r2", "cl_r2",
-                "resonance_lam_mae_nm", "sensitivity_r2", "sensitivity_mae_nm_per_riu"]
+#: headline metrics aggregated across folds. Resonance/sensitivity are NOT here:
+#: they cannot be derived from the predicted spectrum (the continuity residual is
+#: not in the data -- see resonance.py) and are scored separately by the direct
+#: resonance surrogate (``evaluate_resonance``). The spectrum model is judged on
+#: what it actually predicts: n_eff and the derived confinement-loss spectrum.
+FOLD_METRICS = ["neff_real_r2", "neff_imag_r2", "cl_r2"]
 
 
 def grouped_kfold(groups, k: int, seed: int = 42) -> list[set]:
@@ -59,9 +62,6 @@ def _fold_record(reg, phys, fold, n_test_geom):
         "neff_real_r2": float(r.get("neff_real", np.nan)),
         "neff_imag_r2": float(r.get("neff_imag", np.nan)),
         "cl_r2": phys["cl_r2"],
-        "resonance_lam_mae_nm": phys["resonance_lam_mae_nm"],
-        "sensitivity_r2": phys["sensitivity_r2"],
-        "sensitivity_mae_nm_per_riu": phys["sensitivity_mae_nm_per_riu"],
         "n_test_geom": int(n_test_geom),
     }
 
@@ -91,6 +91,30 @@ def cross_validate(model_factory, pts: pd.DataFrame, k: int = 5, seed: int = 42,
     summary = {m: (float(np.nanmean(df[m])), float(np.nanstd(df[m])))
                for m in FOLD_METRICS}
     return df, summary
+
+
+def search_hyperparams(make_model, pts: pd.DataFrame, grid: list[dict],
+                       select_metric: str = "cl_r2", k: int = 4, seed: int = 42,
+                       sensing_na_max: float | None = SENSING_NA_MAX,
+                       maximize: bool = True) -> tuple[dict, pd.DataFrame]:
+    """Grouped-CV hyperparameter search. ``make_model(cfg)`` returns a zero-arg
+    factory for config ``cfg``; each grid config is scored by the CV mean of
+    ``select_metric``. Returns ``(best_cfg, results_df)`` sorted best-first."""
+    rows = []
+    for cfg in grid:
+        _, summary = cross_validate(make_model(cfg), pts, k=k, seed=seed,
+                                    sensing_na_max=sensing_na_max)
+        mean = summary[select_metric][0]
+        rows.append({**cfg, f"cv_{select_metric}": mean,
+                     f"cv_{select_metric}_std": summary[select_metric][1]})
+    res = pd.DataFrame(rows).sort_values(f"cv_{select_metric}",
+                                         ascending=not maximize).reset_index(drop=True)
+    best_cfg = {k_: res.iloc[0][k_] for k_ in grid[0].keys()}
+    # restore ints that pandas may have floated
+    for key, val in grid[0].items():
+        if isinstance(val, int):
+            best_cfg[key] = int(best_cfg[key])
+    return best_cfg, res
 
 
 def print_cv_report(title: str, df: pd.DataFrame, summary: dict,

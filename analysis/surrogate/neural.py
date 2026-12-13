@@ -135,6 +135,29 @@ class _Net:
             out = self.net_(self._featurize(Xs)).cpu().numpy()
         return self.ys_.inverse(out)
 
+    def _get_state(self) -> dict:
+        """Everything needed to reconstruct a fitted net (no re-training)."""
+        return {
+            "cfg": dict(self.cfg),
+            "net": {k: v.detach().cpu() for k, v in self.net_.state_dict().items()},
+            "B": self.B_.detach().cpu(),
+            "xs": (self.xs_.mean_, self.xs_.std_),
+            "ys": (self.ys_.mean_, self.ys_.std_),
+            "best_val": getattr(self, "best_val_", None),
+        }
+
+    def _set_state(self, d: dict, device=None):
+        torch = _torch()
+        self.cfg = dict(d["cfg"])
+        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.net_ = self._build(len(FEATURES)).to(self.device)
+        self.net_.load_state_dict({k: v.to(self.device) for k, v in d["net"].items()})
+        self.B_ = d["B"].to(self.device)
+        self.xs_ = _ZScore(); self.xs_.mean_, self.xs_.std_ = d["xs"]
+        self.ys_ = _ZScore(); self.ys_.mean_, self.ys_.std_ = d["ys"]
+        self.best_val_ = d.get("best_val")
+        return self
+
 
 class NeuralSurrogate:
     """Deep ensemble of :class:`_Net` (K>=1). Mean = prediction, std = uncertainty."""
@@ -153,6 +176,26 @@ class NeuralSurrogate:
     def predict_with_uncertainty(self, X):
         preds = np.stack([m.predict(X) for m in self.members])  # (K, n, 2)
         return preds.mean(0), preds.std(0)
+
+    def save(self, path):
+        """Serialize the fitted ensemble to a single file (torch.save)."""
+        torch = _torch()
+        torch.save({"kind": "neural", "features": FEATURES, "targets": TARGETS,
+                    "members": [m._get_state() for m in self.members]}, path)
+
+    @classmethod
+    def load(cls, path, device=None):
+        torch = _torch()
+        blob = torch.load(path, map_location="cpu", weights_only=False)
+        if blob.get("kind") != "neural":
+            raise ValueError(f"{path} is not a neural surrogate ({blob.get('kind')})")
+        self = cls.__new__(cls)
+        self.members = []
+        for st in blob["members"]:
+            m = _Net.__new__(_Net)
+            m._set_state(st, device=device)
+            self.members.append(m)
+        return self
 
 
 def evaluate(run_dirs, na_max=None, seed=42, ensemble=1, epochs=300, device=None, **kw):
