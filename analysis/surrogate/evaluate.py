@@ -23,15 +23,16 @@ def prepare(run_dirs, na_max=None, seed=42):
     return pts, train, val, test
 
 
-def score(test, pred):
+def score(test, pred, sensing_na_max=None):
     """Regression + physics metrics for a (n_samples, 2) n_eff prediction on
-    ``test``. Returns ``(regression_df, physics_dict)``."""
+    ``test``. Returns ``(regression_df, physics_dict)``. ``sensing_na_max`` caps
+    the n_a range the resonance/sensitivity metrics use (see ``physics_report``)."""
     reg = regression_report(test[TARGETS].to_numpy(), pred, TARGETS)
     pf = test[["geometry_group", "na", "lam_um"]].copy()
     pf["cl_true"] = test["cl_db_per_m"].to_numpy()
     pf["cl_pred"] = confinement_loss_db_per_m(pred[:, TARGETS.index("neff_imag")],
                                               test["lam_um"].to_numpy())
-    return reg, physics_report(pf)
+    return reg, physics_report(pf, sensing_na_max=sensing_na_max)
 
 
 def print_report(title, reg, phys, splits=None, extra=""):

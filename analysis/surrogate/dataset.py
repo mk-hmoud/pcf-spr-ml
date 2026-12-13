@@ -26,6 +26,14 @@ FEATURES = ["p_um", "dr", "tau_nm", "na", "lam_um"]
 #: Surrogate outputs. Confinement loss is derived from ``neff_imag`` post hoc.
 TARGETS = ["neff_real", "neff_imag"]
 
+#: Top of the sensing band. The Tier-1 SPR decouples near n_a=1.40 (the loss peak
+#: collapses to ~14% of its edge value for most geometries -- confirmed in the
+#: scout_prod run, see analysis/scout_health.py and the spr-collapse-high-na memo),
+#: so the resonance/sensitivity metrics are judged only up to here. We still TRAIN
+#: on the n_a=1.40 spectra (the surrogate should learn the decoupling boundary);
+#: we just do not derive a sensitivity label across the collapse.
+SENSING_NA_MAX = 1.3825
+
 _UNIT_RE = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
 
 

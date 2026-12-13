@@ -104,11 +104,20 @@ def sensitivity_per_geom(res: pd.DataFrame, lam_col: str = "lam_peak") -> pd.Dat
     return pd.DataFrame(out)
 
 
-def physics_report(frame: pd.DataFrame, cl_true="cl_true", cl_pred="cl_pred") -> dict:
+def physics_report(frame: pd.DataFrame, cl_true="cl_true", cl_pred="cl_pred",
+                   sensing_na_max: float | None = None) -> dict:
     """Physics-level comparison of predicted vs true confinement-loss spectra.
 
     ``frame`` has one row per ``(geometry_group, na, lam_um)`` with true and
     predicted confinement loss. Returns a dict of headline numbers.
+
+    ``sensing_na_max``: if set, the resonance-wavelength and sensitivity metrics
+    are computed only for ``na <= sensing_na_max``. Above the sensing band the
+    SPR decouples and the loss peak collapses, so its located wavelength is an
+    unreliable remnant that would corrupt the resonance MAE and the sensitivity
+    slope (see :data:`analysis.surrogate.dataset.SENSING_NA_MAX`). The spectral
+    CL R2 is always computed over the full frame -- the surrogate is expected to
+    reproduce the collapse too.
     """
     cl_r2 = r2_score(frame[cl_true], frame[cl_pred])
 
@@ -117,6 +126,8 @@ def physics_report(frame: pd.DataFrame, cl_true="cl_true", cl_pred="cl_pred") ->
     res_p = resonance_wavelengths(frame, cl_pred).rename(columns={"lam_peak": "lam_pred"})
     res = res_t.merge(res_p[["geometry_group", "na", "lam_pred"]],
                       on=["geometry_group", "na"])
+    if sensing_na_max is not None:
+        res = res[res["na"] <= sensing_na_max + 1e-9].reset_index(drop=True)
     # a true peak at the window boundary is edge-pinned: the resonance sits at/outside
     # the swept window, so its wavelength (and any sensitivity derived from it) is not
     # trustworthy -- exclude it rather than score a false match (see docs/lambda-window-scope.md).
