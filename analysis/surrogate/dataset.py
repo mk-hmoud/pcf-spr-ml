@@ -24,7 +24,12 @@ import pandas as pd
 #: Surrogate inputs, in a fixed order. ``p``/``lam`` in micrometres, ``tau`` in nm.
 FEATURES = ["p_um", "dr", "tau_nm", "na", "lam_um"]
 #: Surrogate outputs. Confinement loss is derived from ``neff_imag`` post hoc.
-TARGETS = ["neff_real", "neff_imag"]
+#: ``core_frac`` (power fraction in the core) is predicted too: it is how the
+#: selected branch was defined offline, so it is the surrogate's own confidence
+#: that the mode it predicts is the core-guided one -- a validity signal the
+#: inverse designer can trust-gate on (a predicted core_frac that collapses means
+#: the mode has gone radiative / hybridized, not a usable sensing branch).
+TARGETS = ["neff_real", "neff_imag", "core_frac"]
 
 #: Top of the sensing band. The Tier-1 SPR decouples near n_a=1.40 (the loss peak
 #: collapses to ~14% of its edge value for most geometries -- confirmed in the

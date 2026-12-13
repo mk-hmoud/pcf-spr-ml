@@ -62,7 +62,7 @@ def test_r2_perfect_and_mean():
 
 
 def test_regression_report_shape():
-    y = np.random.default_rng(0).normal(size=(50, 2))
+    y = np.random.default_rng(0).normal(size=(50, len(TARGETS)))
     rep = regression_report(y, y, TARGETS)
     assert list(rep["target"]) == TARGETS
     assert np.allclose(rep["r2"], 1.0)

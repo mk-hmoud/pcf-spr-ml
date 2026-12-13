@@ -26,7 +26,7 @@ from analysis.surrogate.evaluate import BAR, score
 #: not in the data -- see resonance.py) and are scored separately by the direct
 #: resonance surrogate (``evaluate_resonance``). The spectrum model is judged on
 #: what it actually predicts: n_eff and the derived confinement-loss spectrum.
-FOLD_METRICS = ["neff_real_r2", "neff_imag_r2", "cl_r2"]
+FOLD_METRICS = ["neff_real_r2", "neff_imag_r2", "core_frac_r2", "cl_r2"]
 
 
 def grouped_kfold(groups, k: int, seed: int = 42) -> list[set]:
@@ -61,6 +61,7 @@ def _fold_record(reg, phys, fold, n_test_geom):
         "fold": fold,
         "neff_real_r2": float(r.get("neff_real", np.nan)),
         "neff_imag_r2": float(r.get("neff_imag", np.nan)),
+        "core_frac_r2": float(r.get("core_frac", np.nan)),
         "cl_r2": phys["cl_r2"],
         "n_test_geom": int(n_test_geom),
     }

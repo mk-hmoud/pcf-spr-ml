@@ -22,14 +22,17 @@ def synthetic_spectra(n_geom=8, n_na=3, n_lam=21, seed=0, interior=True) -> pd.D
         for na in np.linspace(1.33, 1.40, n_na):
             lam0 = (1.2 if interior else 1.0) + slope * (na - 1.33)
             lams = np.linspace(1.0, 1.5, n_lam)
-            loss = 0.01 * np.exp(-((lams - lam0) ** 2) / (2 * 0.03 ** 2)) + 1e-5
+            bell = np.exp(-((lams - lam0) ** 2) / (2 * 0.03 ** 2))
+            loss = 0.01 * bell + 1e-5
             nr = 1.44 - 0.01 * (lams - 1.0) + 0.002 * gi
-            for lam, im, r in zip(lams, loss, nr):
-                for mode, sel, imag in [(0, False, 1e-6), (1, True, im)]:
+            # core confinement dips at resonance (mode hybridizes with the SPP)
+            cfrac = 0.85 - 0.30 * bell
+            for lam, im, r, cf in zip(lams, loss, nr, cfrac):
+                for mode, sel, imag, c in [(0, False, 1e-6, 0.10), (1, True, im, cf)]:
                     rows.append(dict(
                         geometry_group=f"g{gi:02d}_p{p:.3f}", p=f"{p:.4f}[um]",
                         dr=dr, tau=f"{tau:.1f}[nm]", na=na, sweep_value=lam,
                         mode_index=mode, is_selected_mode=sel,
-                        neff_real=r, neff_imag=imag, core_frac=0.5))
+                        neff_real=r, neff_imag=imag, core_frac=c))
     _ = rng  # reserved for optional noise
     return pd.DataFrame(rows)

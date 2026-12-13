@@ -59,8 +59,9 @@ def test_run_training_end_to_end(tmp_path):
     from analysis.surrogate.dataset import build_pointwise
     with open(out / "spectrum.pkl", "rb") as fh:
         sm = pickle.load(fh)
+    from analysis.surrogate.dataset import TARGETS
     X = build_pointwise(synthetic_spectra())[FEATURES].iloc[:5].to_numpy()
-    assert sm.predict(X).shape == (5, 2)
+    assert sm.predict(X).shape == (5, len(TARGETS))
 
 
 def test_run_training_skips_resonance_when_too_few_labels(tmp_path):
