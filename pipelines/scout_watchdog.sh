@@ -26,7 +26,19 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; the
   exit 1
 fi
 echo $$ > "$PIDFILE"
-trap 'rm -f "$PIDFILE"' EXIT INT TERM
+# Remove the pidfile only if it is still ours, so a dying instance never deletes
+# a newer watchdog's pidfile. Also kill the background sleep (see the loop): a
+# trapped signal does not interrupt a *foreground* `sleep`, so the interval sleep
+# runs in the background and the loop `wait`s on it -- that wait the trap can
+# interrupt, making INT/TERM stop the watchdog promptly instead of up to one
+# interval later.
+SLEEP_PID=""
+cleanup() {
+  [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"
+  [ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null
+}
+trap 'cleanup; exit 0' INT TERM
+trap cleanup EXIT
 
 LAUNCH=(.venv/bin/python -m pipelines.scout_parallel launch
         --root "$ROOT" --mph data/models/tier1_hex_solidcore_pml.mph
@@ -54,5 +66,7 @@ while true; do
       echo "$out" | grep "launched pid" | sed 's/^/    /'
     } >> "$LOG"
   fi
-  sleep "$INTERVAL"
+  sleep "$INTERVAL" & SLEEP_PID=$!
+  wait "$SLEEP_PID" 2>/dev/null
+  SLEEP_PID=""
 done
