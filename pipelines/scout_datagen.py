@@ -181,10 +181,15 @@ def main(argv=None):
     ap.add_argument("--geoms", default=None,
                     help="comma-separated geometry indices to run (default: all n-geom); "
                          "e.g. '3,5,9' to re-run only those Sobol points")
-    ap.add_argument("--sampling", choices=("pilot", "stratified"), default="pilot",
+    ap.add_argument("--sampling",
+                    choices=("pilot", "stratified", "stratified_interleaved"),
+                    default="pilot",
                     help="pilot = uniform Sobol over the full box (pilot/shakedown "
                          "comparability); stratified = pitch-weighted toward the "
-                         "productive sub-region (scale-up, see geometry_sampling.py)")
+                         "productive sub-region, legacy contiguous order; "
+                         "stratified_interleaved = same points, strata interleaved "
+                         "so any prefix is representative (preferred for new runs; "
+                         "see geometry_sampling.py)")
     ap.add_argument("--seed", type=int, default=42,
                     help="Sobol seed (must match across a resumed/sharded run)")
     ap.add_argument("--na", default="1.33,1.36,1.39")
@@ -214,10 +219,17 @@ def main(argv=None):
         manifest = tier1.build_manifest()
         q.register_model(conn, "tier1", args.mph, manifest)
 
-        if args.sampling == "stratified":
+        if args.sampling in ("stratified", "stratified_interleaved"):
             from pipelines.geometry_sampling import stratified_geometries
-            geoms = stratified_geometries(args.n_geom, seed=args.seed)
-            log("geometry sampling: stratified (pitch-weighted), seed %d" % args.seed)
+            # "stratified" = legacy contiguous order (frozen so in-flight runs
+            # resume correctly); "stratified_interleaved" = strata interleaved so
+            # any prefix is a representative subsample. The mode is recorded in the
+            # manifest, so a run always reconstructs the order it started with.
+            interleave = args.sampling == "stratified_interleaved"
+            geoms = stratified_geometries(args.n_geom, seed=args.seed,
+                                          interleave=interleave)
+            log("geometry sampling: %s (pitch-weighted%s), seed %d"
+                % (args.sampling, ", interleaved" if interleave else "", args.seed))
         else:
             geoms = pilot_geometries(args.n_geom, seed=args.seed)
         if args.geoms:

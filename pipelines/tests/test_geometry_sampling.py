@@ -80,3 +80,66 @@ def test_more_density_than_uniform_in_core():
     g = stratified_geometries(200)
     core_frac = sum(d["p"] >= 2.2 for d in g) / len(g)
     assert core_frac > 0.5
+
+
+def test_prefix_is_representative():
+    # The strata must be INTERLEAVED, not emitted in contiguous blocks: any prefix
+    # of the list should hold all three pitch bands in ~their target proportions,
+    # so a partially-finished run is an unbiased subsample (not all high-pitch).
+    n = 200
+    g = stratified_geometries(n)
+    for k in (40, 100, 160):  # early, middle, late prefixes
+        head = g[:k]
+        core = sum(d["p"] >= 2.2 for d in head)
+        transition = sum(2.0 <= d["p"] < 2.2 for d in head)
+        explore = sum(d["p"] < 2.0 for d in head)
+        # every band present well before the run ends
+        assert core > 0 and transition > 0 and explore > 0
+        # proportions track the 60/25/15 target within a tolerance that allows
+        # the discreteness of a short prefix
+        assert core / k == pytest.approx(0.60, abs=0.12)
+        assert transition / k == pytest.approx(0.25, abs=0.10)
+        assert explore / k == pytest.approx(0.15, abs=0.08)
+
+
+def test_interleave_preserves_the_full_set():
+    # Reordering must not change which points are drawn: the full set is identical
+    # to the per-stratum draws, only the order (and embedded gi) differs.
+    n = 128
+    g = stratified_geometries(n)
+    pts = sorted((d["p"], d["dr"], d["tau"]) for d in g)
+    assert len(pts) == n and len(set(pts)) == n
+
+
+def test_interleaved_and_legacy_have_the_same_point_set():
+    # interleave only reorders -- the two modes must draw exactly the same points.
+    n = 200
+    il = sorted((d["p"], d["dr"], d["tau"])
+                for d in stratified_geometries(n, interleave=True))
+    legacy = sorted((d["p"], d["dr"], d["tau"])
+                    for d in stratified_geometries(n, interleave=False))
+    assert il == legacy
+
+
+def test_legacy_order_is_contiguous_blocks():
+    # interleave=False must keep the frozen core->transition->explore layout: an
+    # in-flight run started under it resumes by geometry_group name and partitions
+    # shards by index, so this order must never drift (would corrupt resume).
+    g = stratified_geometries(200, interleave=False)
+    pitches = [d["p"] for d in g]
+    core_end = sum(p >= 2.2 for p in pitches)
+    trans_end = core_end + sum(2.0 <= p < 2.2 for p in pitches)
+    # all core first, then all transition, then all explore -- strictly blocked
+    assert all(p >= 2.2 for p in pitches[:core_end])
+    assert all(2.0 <= p < 2.2 for p in pitches[core_end:trans_end])
+    assert all(p < 2.0 for p in pitches[trans_end:])
+
+
+def test_legacy_prefix_is_biased_interleaved_prefix_is_not():
+    # The regression this fix targets: a legacy prefix is all high-pitch, while an
+    # interleaved prefix of the same length already covers the low-pitch corner.
+    n = 200
+    legacy = stratified_geometries(n, interleave=False)
+    il = stratified_geometries(n, interleave=True)
+    assert all(d["p"] >= 2.2 for d in legacy[:60])          # biased head
+    assert any(d["p"] < 2.0 for d in il[:60])               # explore present early

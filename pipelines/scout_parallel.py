@@ -267,7 +267,7 @@ def _shard_finished(shard_dir: str) -> bool:
 
 
 def launch(root, mph, n_geom, na, n_shards, cores_per_shard, n_zoom,
-           zoom_half_width, sampling="stratified", seed=42,
+           zoom_half_width, sampling="stratified_interleaved", seed=42,
            comsol_bin=DEFAULT_COMSOL_BIN, force=False,
            nproc=None, avail_ram_gb=None, per_shard_ram_gb=3.0, dry_run=False,
            log=print):
@@ -403,9 +403,14 @@ def main(argv=None):
     lp.add_argument("--na", default="1.33,1.3475,1.365,1.3825,1.40")
     lp.add_argument("--shards", type=int, required=True)
     lp.add_argument("--cores-per-shard", type=int, required=True)
-    lp.add_argument("--sampling", choices=("pilot", "stratified"), default="stratified",
-                    help="stratified = pitch-weighted toward the productive sub-region "
-                         "(scale-up default); pilot = uniform full-box Sobol")
+    lp.add_argument("--sampling",
+                    choices=("pilot", "stratified", "stratified_interleaved"),
+                    default="stratified_interleaved",
+                    help="stratified_interleaved = pitch-weighted toward the productive "
+                         "sub-region with strata interleaved so any prefix is "
+                         "representative (scale-up default); stratified = same "
+                         "weighting, legacy contiguous order (kept for in-flight runs "
+                         "started under it); pilot = uniform full-box Sobol")
     lp.add_argument("--seed", type=int, default=42,
                     help="Sobol seed (recorded in the manifest; gates resume compat)")
     lp.add_argument("--n-zoom", type=int, default=51)

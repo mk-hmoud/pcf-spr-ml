@@ -55,20 +55,40 @@ def allocate(n: int, weights) -> list[int]:
 
 
 def stratified_geometries(n_geom: int, seed: int = 42, strata=PITCH_STRATA,
-                          box_lo=BOX_LO, box_hi=BOX_HI) -> list[dict]:
+                          box_lo=BOX_LO, box_hi=BOX_HI,
+                          interleave: bool = True) -> list[dict]:
     """Pitch-stratified, yield-weighted Sobol geometries over the design box.
 
     Returns a deterministic length-``n_geom`` list of
-    ``{"geometry_group","p","dr","tau"}`` dicts, ordered core->transition->explore
-    with a stable global index in each ``geometry_group`` -- so the parallel
-    launcher's index partitioning reconstructs the same geometry for a given
-    index. Each stratum draws its own scrambled Sobol (seed offset by stratum) so
-    strata are independent yet reproducible."""
+    ``{"geometry_group","p","dr","tau"}`` dicts with a stable global index in each
+    ``geometry_group`` -- so the parallel launcher's index partitioning
+    reconstructs the same geometry for a given index. Each stratum draws its own
+    scrambled Sobol (seed offset by stratum) so strata are independent yet
+    reproducible.
+
+    With ``interleave=True`` (the default) the strata are INTERLEAVED rather than
+    emitted in contiguous core->transition->explore blocks: each point gets a
+    fractional within-stratum rank ``(r + 0.5) / cnt`` and the global order sorts
+    on that, so any *prefix* of the list holds the strata in ~their target
+    proportions. This matters because a partially-finished run (an interrupted or
+    early-stopped sweep) is then an unbiased subsample of the design space, not an
+    all-high-pitch head followed by an all-low-pitch tail. It changes ONLY the
+    order: the full length-``n_geom`` set and its per-stratum counts are identical
+    to the contiguous layout, and ``gi`` is assigned AFTER interleaving so the
+    embedded index still equals the list position the launcher partitions on.
+
+    ``interleave=False`` keeps the legacy contiguous core->transition->explore
+    layout. This is frozen on purpose: an in-flight run resumes by
+    ``geometry_group`` name and partitions shards by list index, so a run started
+    under the old order MUST keep reconstructing that exact order on every
+    relaunch -- reordering mid-run would remap every index and corrupt resume.
+    New runs should use the interleaved order; the ``scout_datagen`` ``stratified``
+    sampling mode maps to the legacy order and ``stratified_interleaved`` to the
+    new one, so the mode string a run records in its manifest pins its order."""
     from scipy.stats import qmc
 
     counts = allocate(n_geom, [s[2] for s in strata])
-    geoms: list[dict] = []
-    gi = 0
+    drawn: list[tuple] = []  # (frac_rank, si, p, dr, tau)
     for si, ((p_lo, p_hi, _w), cnt) in enumerate(zip(strata, counts)):
         if cnt <= 0:
             continue
@@ -79,11 +99,21 @@ def stratified_geometries(n_geom: int, seed: int = 42, strata=PITCH_STRATA,
             # still a valid low-discrepancy sample for our purpose.
             warnings.simplefilter("ignore")
             unit = qmc.Sobol(d=3, scramble=True, seed=seed + si + 1).random(cnt)
-        for p, dr, tau in qmc.scale(unit, lo, hi):
+        for r, (p, dr, tau) in enumerate(qmc.scale(unit, lo, hi)):
             p, dr, tau = round(float(p), 4), round(float(dr), 4), round(float(tau), 1)
-            geoms.append({
-                "geometry_group": "g%03d_p%.3f_dr%.3f_tau%.1f" % (gi, p, dr, tau),
-                "p": p, "dr": dr, "tau": tau,
-            })
-            gi += 1
+            drawn.append(((r + 0.5) / cnt, si, p, dr, tau))
+    # Interleave by fractional within-stratum rank; tie-break on stratum index so
+    # ties resolve core-first and the result stays deterministic. The sort is
+    # stable, so within a stratum the Sobol order is preserved. When interleave is
+    # off, ``drawn`` is already in legacy contiguous order (stratum-major, Sobol
+    # order within each) -- leave it untouched so the output is byte-identical to
+    # the pre-interleave sampler.
+    if interleave:
+        drawn.sort(key=lambda t: (t[0], t[1]))
+    geoms: list[dict] = []
+    for gi, (_key, _si, p, dr, tau) in enumerate(drawn):
+        geoms.append({
+            "geometry_group": "g%03d_p%.3f_dr%.3f_tau%.1f" % (gi, p, dr, tau),
+            "p": p, "dr": dr, "tau": tau,
+        })
     return geoms
