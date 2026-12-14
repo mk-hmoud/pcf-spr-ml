@@ -13,6 +13,7 @@ set -u
 REPO="/home/mk-hmoud/pcf-spr-ml"
 ROOT="${1:-data/scout_prod}"
 INTERVAL="${2:-600}"
+MAXJVM="${3:-7.0}"   # recycle a shard whose COMSOL JVM RSS exceeds this many GB
 cd "$REPO" || exit 1
 export PATH="$HOME/comsol64/multiphysics/bin:$PATH"
 
@@ -39,6 +40,12 @@ while true; do
   if [ "$nshard" -gt 0 ] && [ "$nfin" -ge "$nshard" ]; then
     echo "[$(date '+%F %T')] all $nshard shards FINISHED -> watchdog exit" >> "$LOG"
     break
+  fi
+  # Reclaim memory: a COMSOL JVM cannot restart in-process, so kill any shard
+  # whose JVM has bloated past MAXJVM GB; the launcher below relaunches it fresh.
+  rec=$(.venv/bin/python -m pipelines.scout_recycle --root "$ROOT" --max-jvm-gb "$MAXJVM" 2>&1)
+  if echo "$rec" | grep -q "recycle"; then
+    echo "[$(date '+%F %T')] $rec" | sed 's/$//' >> "$LOG"
   fi
   out=$("${LAUNCH[@]}" 2>&1)
   if echo "$out" | grep -q "launched pid"; then
