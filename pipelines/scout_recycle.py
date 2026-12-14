@@ -102,12 +102,45 @@ def recycle(root: str, max_jvm_gb: float = 7.0, dry_run: bool = False,
     return recycled
 
 
+def report(root: str) -> str:
+    """One-line RSS/memory snapshot for the watchdog's time-series log: each
+    running shard's COMSOL JVM RSS, their total, and system used/avail/swap. This
+    is what lets us catch the *peak* footprint when swap fills -- otherwise all we
+    have after the fact is inference (see the Dec-14 swap-thrash incident)."""
+    parts, total = [], 0
+    for d in sorted(glob.glob(os.path.join(root, "shard*"))):
+        if not os.path.isdir(d):
+            continue
+        name = os.path.basename(d)
+        pid = read_lock(d)
+        if pid is None:
+            parts.append(f"{name}=-")
+            continue
+        try:
+            rss = jvm_rss_bytes(psutil.Process(pid))
+        except psutil.NoSuchProcess:
+            parts.append(f"{name}=-")
+            continue
+        total += rss
+        parts.append(f"{name}={rss / _GIB:.1f}G")
+    vm = psutil.virtual_memory()
+    sw = psutil.swap_memory()
+    return ("rss: %s | jvm_total=%.1fG | sys_used=%.1fG avail=%.1fG swap=%.0f%%"
+            % (" ".join(parts) if parts else "(no shards)", total / _GIB,
+               (vm.total - vm.available) / _GIB, vm.available / _GIB, sw.percent))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Recycle bloated scout shards.")
     ap.add_argument("--root", default="data/scout_prod")
     ap.add_argument("--max-jvm-gb", type=float, default=7.0)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--report", action="store_true",
+                    help="print a one-line RSS/memory snapshot and exit (no recycle)")
     a = ap.parse_args(argv)
+    if a.report:
+        print(report(a.root))
+        return 0
     done = recycle(a.root, a.max_jvm_gb, a.dry_run)
     if done:
         print("recycled: " + ",".join(done))

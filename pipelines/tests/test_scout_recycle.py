@@ -60,3 +60,16 @@ def test_recycle_kills_and_clears_the_lock(tmp_path, monkeypatch):
     assert done == ["shard00"]
     assert killed == [111]                                   # the tree was killed
     assert not (root / "shard00" / "shard.lock").exists()    # stale lock cleared
+
+
+def test_report_shows_per_shard_rss_and_total(tmp_path, monkeypatch):
+    root = _setup(tmp_path,
+                  rss_by_pid={111: 6 * _GIB, 222: 4 * _GIB},
+                  lock_by_shard={"shard00": 111, "shard01": 222, "shard02": None},
+                  monkeypatch=monkeypatch)
+    line = sr.report(str(root))
+    assert "shard00=6.0G" in line and "shard01=4.0G" in line
+    assert "shard02=-" in line                               # down shard shown, not summed
+    assert "jvm_total=10.0G" in line                         # only running shards summed
+    # system fields are present (values come from the live host, so just check keys)
+    assert "avail=" in line and "swap=" in line

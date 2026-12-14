@@ -18,6 +18,7 @@ cd "$REPO" || exit 1
 export PATH="$HOME/comsol64/multiphysics/bin:$PATH"
 
 LOG="$ROOT/watchdog.log"
+RSSLOG="$ROOT/rss.log"
 PIDFILE="$ROOT/watchdog.pid"
 
 # Refuse to start a second watchdog on the same root.
@@ -47,6 +48,10 @@ LAUNCH=(.venv/bin/python -m pipelines.scout_parallel launch
 
 echo "[$(date '+%F %T')] watchdog start (pid $$, interval ${INTERVAL}s, root $ROOT)" >> "$LOG"
 while true; do
+  # Time-series RSS/memory snapshot so the NEXT swap-fill has a recorded peak
+  # (per-shard JVM RSS + system used/avail/swap), not just after-the-fact guesses.
+  rssline=$(.venv/bin/python -m pipelines.scout_recycle --root "$ROOT" --report 2>/dev/null)
+  [ -n "$rssline" ] && echo "[$(date '+%F %T')] $rssline" >> "$RSSLOG"
   nshard=$(ls -d "$ROOT"/shard* 2>/dev/null | wc -l)
   nfin=$(grep -l FINISHED "$ROOT"/shard*/run.out 2>/dev/null | wc -l)
   if [ "$nshard" -gt 0 ] && [ "$nfin" -ge "$nshard" ]; then
