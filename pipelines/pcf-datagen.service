@@ -1,0 +1,40 @@
+# systemd USER service that keeps the scout datagen alive across logout, a
+# watchdog crash, and a full machine reboot/power-off. The lab box reboots/hangs
+# often (kernel updates + the occasional unclean outage), each of which otherwise
+# leaves datagen down until a manual restart; this unit removes that gap.
+#
+# Install on a machine (paths below assume the repo at ~/pcf-spr-ml -- edit
+# WorkingDirectory/ExecStart if it lives elsewhere):
+#   loginctl enable-linger $USER                 # start on boot before any login
+#   mkdir -p ~/.config/systemd/user
+#   cp pipelines/pcf-datagen.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now pcf-datagen.service
+# Manage:   systemctl --user {status,restart,stop} pcf-datagen
+# Logs:     data/scout_prod/{watchdog.log,rss.log}
+#
+# Stopping/killing the watchdog does NOT kill the shards (its TERM trap only
+# removes its own pidfile); on (re)start the watchdog re-adopts live shards and
+# the launcher clears any stale locks, so restarts are non-disruptive.
+
+[Unit]
+Description=PCF-SPR scout datagen watchdog (relaunches shards after crash/reboot)
+# Start once the user session's basic targets are up. linger is what makes this
+# fire on boot before any login.
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/mk-hmoud/pcf-spr-ml
+# The watchdog is the supervisor: it runs the idempotent launcher in a loop,
+# relaunching dead/stale-lock shards from their checkpoints and recycling a
+# JVM that bloats past the cap. Args: ROOT INTERVAL_SEC MAX_JVM_GB.
+ExecStart=/usr/bin/bash pipelines/scout_watchdog.sh data/scout_prod 600 6.0
+# Restart if the watchdog itself dies unexpectedly (segfault, OOM-kill, hang).
+# A clean systemd `stop` or the all-shards-FINISHED exit is code 0 and does NOT
+# restart (on-failure only).
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target
