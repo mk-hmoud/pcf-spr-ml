@@ -1,27 +1,189 @@
 \chapter{Background and Literature Review}
 \label{ch:background}
-% STATUS: READY to draft -- corpus (116 included studies) + docs/literature-review.md.
+
+This chapter establishes the physical and methodological context of the thesis.
+It first reviews photonic-crystal-fibre surface-plasmon-resonance sensing
+(Section~\ref{sec:bg-physics}) and the sensor topologies the field explores
+(Section~\ref{sec:bg-topologies}), then the use of machine-learning surrogates in
+photonic design (Section~\ref{sec:bg-ml}). It closes with a systematic review of
+the machine-learning \PCF--\SPR{} literature (Section~\ref{sec:bg-review}) that
+quantifies the gaps this thesis addresses, and states the resulting positioning
+(Section~\ref{sec:bg-position}).
 
 \section{Photonic crystal fibre and surface plasmon resonance}
-% PCF guidance (index-guiding, air-hole lattice); SPR physics; the core-mode /
-% surface-plasmon coupling and the anti-crossing; confinement loss
-% CL = 8.686*(2*pi/lambda)*Im(neff) [dB/m]; sensitivity dlambda/dna.
+\label{sec:bg-physics}
+
+A photonic crystal fibre (\PCF) is an optical fibre whose cladding is a
+microstructured lattice of air holes running along its length. In a solid-core,
+index-guiding \PCF, the holey cladding lowers the effective cladding index below
+that of the solid core, confining light by total internal reflection; the lattice
+pitch $\Lambda$ and hole-to-pitch ratio $d/\Lambda$ give the designer direct
+control over the modal fields, dispersion and confinement that a step-index fibre
+fixes by its material profile.
+
+Surface plasmon resonance (\SPR) adds a thin metal film---usually gold---at a
+dielectric interface of the fibre. At a wavelength where the guided core mode is
+phase-matched to a surface plasmon polariton supported by the metal, the two modes
+couple and the core mode's energy is resonantly transferred to the strongly lossy
+plasmon. The confinement-loss spectrum of the core mode therefore exhibits a
+sharp peak at the resonance. Because the plasmon is a surface wave, its
+phase-matching condition is acutely sensitive to the refractive index $\na$ of the
+analyte in contact with the metal: as $\na$ increases, the resonance red-shifts.
+The sensor reports $\na$ through this shift, and its figure of merit is the
+\emph{wavelength sensitivity} $S = \mathrm{d}\lambda_{\mathrm{res}}/\mathrm{d}\na$,
+in \si{\nano\meter} per refractive-index unit (RIU).
+
+The confinement loss itself is obtained from the imaginary part of the complex
+effective index $\neff$ of the core mode via the standard relation
+(Equation~\eqref{eq:cl} in Chapter~\ref{ch:datagen}). Evaluating it requires a
+full-vector finite-element mode solve of the fibre cross-section, which is the
+expensive computation the surrogate of this thesis aims to replace. A further
+subtlety, central to the data methodology of Chapter~\ref{ch:datagen}, is that
+near the resonance the core mode and the plasmon undergo an anti-crossing: they
+exchange character, so the "core mode" cannot be identified by a fixed eigenvalue
+index and must be tracked by continuity of $\neff$ across the sweep.
 
 \section{PCF-SPR sensor topologies}
-% Solid-core hex, D-shaped, dual-core, multi-channel; internal vs external metal;
-% Au vs Ag; where our Tier-1 (hex solid-core + external gold) sits.
+\label{sec:bg-topologies}
 
-\section{Machine learning surrogates in photonics}
-% Forward surrogates (regression on FEM output); inverse design; model families
-% (SVR, trees/GBM/XGBoost, neural nets); evaluation pitfalls (grouped vs random split).
+The field explores several topological families that differ in how the analyte and
+metal are brought to the guided field. \emph{Solid-core} designs place the metal on
+an internal hole wall or on an external surface; \emph{D-shaped} fibres polish one
+side flat and coat it, exposing the field to a planar analyte channel;
+\emph{dual-core} and \emph{multi-channel} designs use additional cores or channels
+to multiplex or sharpen the resonance. Gold is the dominant metal for its chemical
+stability, with silver a common alternative. The design studied in this thesis
+(Chapter~\ref{ch:validation}) is a hexagonal solid-core \PCF{} with a single ring
+of air holes and an \emph{external} gold ring---a topology with a clean single
+resonance, directly comparable to published devices, and representative of the most
+commonly reported family.
 
-\section{A systematic review of ML for PCF-SPR}
-% The corpus: federated harvest + PRISMA screening -> 116 included studies.
-% Quantify: dataset sizes reported, FEM tools, targets, split protocols,
-% data-availability. The scarcity gap (Sec.~\ref{sec:gap}): 87% report no size,
-% none share data; augmentation paradox \cite{hammoud2026svr}; lone public
-% release \cite{ukagwu2026zenodo}.
+\section{Machine-learning surrogates in photonic design}
+\label{sec:bg-ml}
+
+A \emph{forward surrogate} is a regression model trained on simulated examples to
+predict a device's optical response from its design parameters, replacing the
+simulator in design loops at a fraction of the cost. The complementary
+\emph{inverse design} problem---find a geometry that meets a target response---is
+typically ill-posed and multi-modal, and a fast surrogate makes it tractable by
+enabling gradient-free or gradient-based search over the design space. Surrogates
+in photonics span kernel methods, tree ensembles, Gaussian processes, and neural
+networks; the appropriate choice depends on data volume, dimensionality and the
+smoothness of the target.
+
+Two methodological points recur and motivate choices made later in this thesis.
+First, \textbf{how the data is split for evaluation} governs whether reported
+accuracy is meaningful: when many rows share a geometry (e.g.\ the points of one
+wavelength sweep), a random point-level split leaks information between training
+and test sets, and only a \emph{grouped} split that holds out whole unseen
+geometries measures true generalisation. Second, \textbf{data augmentation is not a
+free substitute for real data}: the author's prior work~\cite{hammoud2026svr} found
+that generative (GAN) augmentation injected non-physical samples that degraded
+kernel-model accuracy---an ``augmentation paradox'' arguing for more real
+simulation rather than synthetic inflation.
+
+\section{A systematic review of machine learning for PCF-SPR}
+\label{sec:bg-review}
+
+To characterise the field quantitatively rather than anecdotally, a systematic
+review was conducted for this thesis.
+
+\paragraph{Method.}
+A federated harvest across four bibliographic sources (OpenAlex, Semantic Scholar,
+arXiv and Europe PMC) over 2006--2026 returned 8{,}605 raw records, reduced to
+5{,}498 unique works after de-duplication. PRISMA-style screening against inclusion
+criteria (machine learning applied to \PCF{} and/or \SPR{} sensing) retained
+\textbf{116 included studies}, which were coded for simulator, model family, target
+quantity, evaluation protocol, dataset size, data availability and experimental
+validation.
+
+\paragraph{A young, fast-growing, simulation-driven field.}
+The field is recent and accelerating: 99 of the 116 studies (85\%) appeared in
+2023 or later. Where a simulator is named, COMSOL Multiphysics dominates; the rest
+report ``finite-element method'' generically. Only 11 of 116 studies (9\%) include
+any experimental validation---the literature is overwhelmingly simulation-based,
+which makes the credibility of the underlying simulation, and its validation
+against a real device (Chapter~\ref{ch:validation}), a live concern.
+
+\paragraph{Models and targets.}
+Neural networks are the most common model family, followed by tree ensembles and
+simpler regressors (Table~\ref{tab:models}). The prediction targets are exactly the
+quantities this thesis models: confinement loss is the single most common target,
+with wavelength sensitivity, resonance wavelength and refractive index also
+frequent. The handful of generative/GAN studies (5 of 116) are the context for the
+augmentation-paradox caution of Section~\ref{sec:bg-ml}.
+
+\begin{table}[h]
+\centering
+\caption{Model families among the 116 included studies (a study may use more than one).}
+\label{tab:models}
+\begin{tabular}{lc}
+\toprule
+Model family & Studies \\
+\midrule
+Neural network (ANN/MLP) & 47 \\
+Random forest / boosting & 17 \\
+Linear / polynomial regression & 10 \\
+Convolutional neural network & 6 \\
+Generative / GAN & 5 \\
+Support-vector machine / regression & 5 \\
+Recurrent (RNN/LSTM) & 3 \\
+Gaussian process / Bayesian optimisation & 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The methodological gaps.}
+Three gaps stand out and are quantified in Table~\ref{tab:gaps}.
+\begin{enumerate}
+  \item \textbf{Evaluation rigour.} 111 of 116 studies (96\%) state no train/test
+        split protocol, and only two report a grouped, geometry-held-out
+        evaluation. Point-level or unstated splits risk leakage across the many
+        rows sharing a geometry, so reported accuracies are likely optimistic. This
+        thesis evaluates exclusively on unseen geometries
+        (Chapter~\ref{ch:surrogate}).
+  \item \textbf{Data scarcity and opacity.} Only 15 of 116 studies (12\%) report a
+        dataset size at all; among those that do, the median is $\approx 1{,}200$
+        samples (range 4--40{,}000). Datasets are small and, as below, private.
+  \item \textbf{Non-reproducibility.} No included study releases a usable training
+        dataset or a reproducible generation pipeline. The one comparable public
+        artifact~\cite{ukagwu2026zenodo} is a single-topology reproducibility
+        package built around one COMSOL model file, with a kilobyte-scale results
+        table rather than a training corpus. The field therefore repeatedly rebuilds
+        small private datasets and cannot accumulate.
+\end{enumerate}
+
+\begin{table}[h]
+\centering
+\caption{Methodological characteristics of the 116 included studies.}
+\label{tab:gaps}
+\begin{tabularx}{\linewidth}{Xr}
+\toprule
+Characteristic & Share \\
+\midrule
+Published 2023 or later & 85\% (99/116) \\
+Report any dataset size & 12\% (15/116) \\
+State a train/test split protocol & 4\% (5/116) \\
+Use grouped / geometry-held-out evaluation & 2\% (2/116) \\
+Include experimental validation & 9\% (11/116) \\
+Release a usable dataset or pipeline & 0\% (0/116) \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \section{Positioning of this thesis}
-% The gap this work fills: large, real, openly-released, full-eigenmode dataset +
-% reproducible pipeline + surrogate + inverse design on a validated model.
+\label{sec:bg-position}
+
+The review frames the contribution precisely. The field is active and
+simulation-driven, converging on confinement loss and sensitivity as targets and on
+neural and tree models---so the \emph{modelling} is not where the field is
+bottlenecked. It is bottlenecked on \emph{data and rigour}: datasets are small,
+private and unaccumulating; evaluation is almost never geometry-held-out; and the
+underlying simulators are seldom validated against real devices. This thesis
+addresses each gap directly: a validated parametric model
+(Chapter~\ref{ch:validation}); a reproducible, self-healing pipeline that generates
+a large dataset of real simulations storing the full eigenmode response
+(Chapter~\ref{ch:datagen}); an openly released dataset (Chapter~\ref{ch:dataset});
+and a surrogate evaluated exclusively on unseen geometries, with an honest
+learning-curve and error analysis (Chapter~\ref{ch:surrogate}), feeding an inverse
+designer (Chapter~\ref{ch:inverse}).
