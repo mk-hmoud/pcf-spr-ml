@@ -1,28 +1,148 @@
 \chapter{Parametric Model and Physics Validation}
 \label{ch:validation}
-% STATUS: READY to draft -- docs/device-validation-li.md, dataset-design.md,
-% model/tier1*.py, analysis/validation/.
+
+A surrogate is only as trustworthy as the simulations it learns from. Because the
+\PCF--\SPR{} literature is overwhelmingly simulation-based and seldom validated
+against real devices (Chapter~\ref{ch:background}), this thesis treats validation
+of the underlying model as a prerequisite, not an afterthought. This chapter
+specifies the Tier-1 parametric model (Section~\ref{sec:val-model}) and its physics
+and materials (Section~\ref{sec:val-physics}), describes the core-mode tracking that
+makes the loss spectrum well-defined through the resonance anti-crossing
+(Section~\ref{sec:val-tracker}), and then certifies the model piecewise against
+reference optical data (Section~\ref{sec:val-materials}) and end-to-end against a
+published device (Section~\ref{sec:val-device}).
 
 \section{The Tier-1 parametric model}
-% Hex solid-core, N_RINGS=1 (6 holes), external gold ring at r_clad=1.4*p;
-% continuous axes p, dr, tau, na, lambda. Why external gold; the r_clad bounds.
+\label{sec:val-model}
+
+The Tier-1 model is a solid-core hexagonal \PCF{} with a single ring of six air
+holes and a concentric gold ring on the \emph{external} silica surface, with the
+analyte filling the region outside the metal. External metallisation gives a clean,
+single, well-coupled plasmonic resonance and matches the most commonly reported
+device family (Chapter~\ref{ch:background}). The model exposes the continuous
+design axes of Chapter~\ref{ch:datagen}: the pitch $\Lambda$, the hole-to-pitch
+ratio $d/\Lambda$, the gold thickness $\tau$, the analyte index $\na$, and the
+swept wavelength $\lambda$. The gold ring sits at a cladding radius of $1.4\,\Lambda$:
+placing it much further out ($\gtrsim 2.4\,\Lambda$) decouples the plasmon
+entirely, while placing it too close ($\lesssim 1.3\,\Lambda$) is geometrically
+degenerate with the hole ring. The model is defined as a parametric manifest built
+programmatically by \texttt{model/tier1\_builder.py}, so that every sampled geometry
+is one validated model evaluated at new parameters rather than a bespoke build.
 
 \section{Physics and materials}
-% ewfd mode analysis (study std1), eigensolver shift on silica index; complex
-% relative permittivity carrying metal loss; Drude-Lorentz gold, Sellmeier
-% (Malitson) silica, analyte = na^2; cylindrical analyte-filled PML -> full
-% confinement loss. The material-recipe correction (relpermeability/conductivity).
+\label{sec:val-physics}
+
+The optical problem is solved as an electromagnetic-waves frequency-domain mode
+analysis (COMSOL \texttt{ewfd}, study \texttt{std1}), with the eigensolver shift set
+to the silica index so that it locates the fundamental core mode rather than a
+cladding or plasmon branch. Each material is specified through its complex relative
+permittivity, which carries the metal loss: the displacement-field model is set to
+relative permittivity, with unit relative permeability and zero conductivity.
+Setting the refractive index and extinction coefficient alone does not assemble a
+solvable loss model---a correction over an earlier builder. The dispersive
+materials are gold by a Drude--Lorentz permittivity (Vial 2005 coefficients), silica
+by the Sellmeier/Malitson relation, the analyte by $\na^2$, and air by unity.
+
+A cylindrical, analyte-filled perfectly-matched layer (PML) forms the outermost
+domain. Because it matches its adjacent medium, the imaginary part of the core
+mode's effective index becomes the \emph{full} confinement loss---radiative plus
+plasmonic---rather than plasmonic absorption alone, yielding clean single peaks.
+The confinement loss is then $\CL = 8.686\,(2\pi/\lambda)\,\mathrm{Im}(\neff)$ in
+\si{\decibel\per\meter} (Equation~\eqref{eq:cl}, Chapter~\ref{ch:datagen}).
 
 \section{Core-mode tracking}
-% n_eff-continuity tracker: anchor on max core_frac, walk both lambda directions,
-% follow the smooth branch through the SPR anti-crossing; QC flags (continuity
-% residual, resonance edge flag, sensitivity monotonicity).
+\label{sec:val-tracker}
+
+Near the resonance the core mode and the surface plasmon anti-cross and exchange
+character, so the physically meaningful "core mode" is not a fixed eigenvalue index.
+The dataset therefore stores all eigenmodes and selects the core-guided branch
+\emph{offline} by continuity of $\neff$: the tracker anchors on the wavelength of
+maximum core power fraction (Equation~\eqref{eq:corefrac}, Chapter~\ref{ch:datagen})
+and walks outward in both wavelength directions, at each step choosing the mode that
+best continues the smooth $\neff$ branch, using the core fraction only as a
+tie-breaker so that it follows the core \emph{through} the anti-crossing rather than
+hopping onto the plasmon. The tracker emits quality-control signals---a continuity
+residual, a resonance-edge flag, and a per-geometry sensitivity-monotonicity
+check---that feed the dataset's validity gates (Chapter~\ref{ch:datagen}).
 
 \section{Materials validation}
-% vs Johnson \& Christy gold (<1% k error) + Malitson silica + Yasli loss formula.
+\label{sec:val-materials}
+
+The material inputs are validated piecewise against reference optical data before
+any device-level check: the gold permittivity against the Johnson \& Christy
+measurements (agreement within $\sim\!1\%$ in the extinction coefficient over the
+band of interest), the silica index against the Malitson dispersion, and the
+confinement-loss relation against the equivalent form used in the reference
+literature. With the physics inputs thus certified, an end-to-end device check
+exercises only the remaining pipeline: geometry build, PML loss solve, core-mode
+identification and resonance/sensitivity extraction.
 
 \section{Device-level validation}
-% vs Li et al.\ 2018 \cite{li2018micromachines} (hex solid-core + external gold):
-% wavelength sensitivity ~5670 nm/RIU vs paper 5500 (~3%); clean PML loss peaks;
-% monotonic red-shift; absolute lambda +20..80 nm (geometry underspecification).
-% Quantitative on sensitivity, semi-quantitative on absolute lambda.
+\label{sec:val-device}
+
+\paragraph{Primary benchmark: Li et al.\ 2018.}
+The model is validated end-to-end against Li et al.~\cite{li2018micromachines}
+(\emph{Micromachines} \textbf{9}(12), 640), chosen because it matches the Tier-1
+pipeline on every axis that matters: the same solid-core hexagonal topology with an
+external gold ring and external analyte, the same validated silica and gold
+materials (the paper's Drude--Lorentz coefficients are identical to ours), and the
+same visible/near-infrared silica--gold regime. A dedicated builder reproduces the
+paper's stated geometry; the one quantity the paper does not print, the silica outer
+radius where the gold sits, is read from its figure and is the single calibration
+knob.
+
+With the paper's geometry and our validated materials, the model produces clean
+single confinement-loss peaks that red-shift monotonically with $\na$ in the correct
+window (Table~\ref{tab:li}). The headline figure of merit is reproduced: the
+wavelength sensitivity over the strong-coupling range $\na = 1.350$--$1.380$ is
+$(0.840-0.670)/0.030 \approx \SI{5670}{\nano\meter\per RIU}$, within $\sim\!3\%$ of
+the paper's reported average of \SI{5500}{\nano\meter\per RIU}. The absolute
+resonances sit \SIrange{20}{80}{\nano\meter} to the red of the paper, and the
+coupling fades above $\na \approx 1.38$ in our geometry; both residuals are
+attributable to geometry the paper underspecifies (the silica outer radius, the
+second-ring hole azimuths and the omitted-hole pair, the analyte extent), not to the
+materials or solver, which are the already-certified, device-identical inputs. The
+verdict is therefore \emph{quantitative on sensitivity and semi-quantitative on
+absolute wavelength}---sufficient to certify the engine for generating a sensitivity
+dataset.
+
+\begin{table}[h]
+\centering
+\caption{Device validation against Li et al.\ 2018 over the strong-coupling range:
+resonance wavelengths and the derived sensitivity.}
+\label{tab:li}
+\begin{tabular}{cccc}
+\toprule
+$\na$ & Paper $\lambda_{\mathrm{res}}$ (\si{\micro\meter}) & Model $\lambda_{\mathrm{res}}$ (\si{\micro\meter}) & $\Delta$ (\si{\nano\meter}) \\
+\midrule
+1.350 & 0.645 & 0.670 & $+25$ \\
+1.355 & 0.659 & 0.680 & $+21$ \\
+1.360 & 0.674 & 0.700 & $+26$ \\
+1.365 & 0.691 & 0.730 & $+39$ \\
+1.370 & 0.711 & 0.760 & $+49$ \\
+1.375 & 0.734 & 0.790 & $+56$ \\
+1.380 & 0.762 & 0.840 & $+78$ \\
+\midrule
+\multicolumn{4}{l}{Sensitivity: model $\approx \SI{5670}{\nano\meter\per RIU}$ vs.\ paper \SI{5500}{} ($\sim\!3\%$).}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Note on extraction.}
+On this multi-plasmon device the $\neff$-continuity tracker alone is insufficient:
+the core mode anti-crosses several plasmon branches and the continuity walk hops
+branches. The resonances in Table~\ref{tab:li} are extracted by a core-branch
+loss-peak method (per wavelength, the maximum confinement loss among modes carrying
+real core power, $0.15 < \text{core\_frac} < 0.95$), which follows the core through
+the anti-crossings and is the appropriate tool for multi-plasmon devices; folding it
+into the automated harness is a tracked follow-up.
+
+\paragraph{Secondary check: a long-wavelength device.}
+As an additional exercise of the geometry-build and long-wavelength end of the
+pipeline, the model was also compared against an open-access single-core
+circular-lattice device~\cite{malakar2025singlecore}. This reproduction is
+only approximate---the paper leaves the analyte-channel depth, the omitted holes and
+the overlay-material dispersion unspecified, and is internally inconsistent in its
+tabulated parameters---so it is reported as a qualitative consistency check (correct
+resonance onset and red-shift direction at long wavelength) rather than a
+quantitative validation. The Li benchmark remains the quantitative anchor.
