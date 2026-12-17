@@ -15,3 +15,13 @@ corpus/out/master.jsonl
 
 # Third-party datasets (e.g. SPRPCF_ANN, GPLv3) — reference only, never redistribute here
 data/external/
+
+# Generated data-generation run outputs (the dataset is released via Zenodo, not git)
+/data/scout*/
+/data/bench/
+/data/mph/
+/data/*.out
+# Surrogate training artifacts (models/metrics, regenerable)
+/runs/
+# JVM crash dumps
+hs_err_pid*.log
