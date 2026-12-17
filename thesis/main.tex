@@ -1,0 +1,103 @@
+% =====================================================================
+%  PhD Thesis -- Machine Learning for the Design of PCF-SPR Sensors
+%  Author : Mohammad Khaleel Hammoud
+%  Advisor: Ahmet Yasli, European University of Lefke
+%
+%  Build:  pdflatex main  &&  biber main  &&  pdflatex main  &&  pdflatex main
+%  (see README.md). This is a generic skeleton; drop into the official EUL
+%  template when available -- chapter prose is template-independent.
+% =====================================================================
+\documentclass[12pt,a4paper,oneside]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{microtype}
+\usepackage{setspace}
+\onehalfspacing
+
+\usepackage[backend=biber,style=numeric-comp,sorting=none,maxbibnames=10]{biblatex}
+\addbibresource{references.bib}
+
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Machine Learning for the Design of PCF-SPR Sensors},
+            pdfauthor={Mohammad Khaleel Hammoud}}
+
+% --- project-wide macros -------------------------------------------------
+\newcommand{\neff}{n_{\mathrm{eff}}}
+\newcommand{\na}{n_{a}}
+\newcommand{\CL}{\mathrm{CL}}
+\newcommand{\um}{\si{\micro\meter}}
+\newcommand{\PCF}{PCF}
+\newcommand{\SPR}{SPR}
+\newcommand{\todo}[1]{\textcolor{red}{[\textbf{TODO:} #1]}}
+\usepackage{xcolor}
+
+\begin{document}
+
+% =====================================================================
+%  Front matter
+% =====================================================================
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+{\large EUROPEAN UNIVERSITY OF LEFKE\par}
+\vspace{0.5cm}
+{\large Graduate School --- Doctor of Philosophy\par}
+\vfill
+{\Huge\bfseries Machine Learning for the Design of\\[0.3em]
+Photonic-Crystal-Fibre Surface-Plasmon-Resonance Sensors\par}
+\vspace{1.5cm}
+{\Large Mohammad Khaleel Hammoud\par}
+\vfill
+{\large Supervisor: Assoc.\ Prof.\ Dr.\ Ahmet Ya\c{s}l\i{}\par}
+\vspace{1cm}
+{\large A thesis submitted in partial fulfilment of the requirements\\
+for the degree of Doctor of Philosophy\par}
+\vspace{1cm}
+{\large \the\year{}\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+\input{chapters/00a_abstract}
+
+\chapter*{Acknowledgements}
+\addcontentsline{toc}{chapter}{Acknowledgements}
+\todo{acknowledgements}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\clearpage
+\pagenumbering{arabic}
+
+% =====================================================================
+%  Chapters
+% =====================================================================
+\input{chapters/00_introduction}      % READY  -- drafted
+\input{chapters/01_background}         % READY  -- outline (corpus done)
+\input{chapters/02_model_validation}  % READY  -- outline (Li 2018 done)
+\input{chapters/03_dataset_generation}% READY  -- outline (pipeline frozen)
+\input{chapters/04_dataset}           % PENDING-- fills as run completes
+\input{chapters/05_surrogate}         % PARTIAL-- forward final, sensitivity in flux
+\input{chapters/06_inverse_design}    % PENDING-- Step 3 not built
+\input{chapters/07_discussion}        % PENDING
+\input{chapters/08_conclusions}       % PENDING
+
+% =====================================================================
+%  Back matter
+% =====================================================================
+\printbibliography[heading=bibintoc]
+
+\end{document}

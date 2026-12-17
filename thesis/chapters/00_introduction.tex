@@ -1,0 +1,96 @@
+\chapter{Introduction}
+\label{ch:intro}
+
+\section{Motivation}
+Optical refractive-index sensors detect minute changes in the dielectric
+environment at a waveguide surface, enabling label-free measurement of
+biochemical analytes. Among them, surface-plasmon-resonance (\SPR) sensors
+implemented in photonic crystal fibre (\PCF) are attractive because the fibre
+confines light over long interaction lengths, tolerates harsh environments, and
+can be engineered through its air-hole lattice to place a sharp, analyte-sensitive
+plasmonic resonance within a convenient wavelength band. A \PCF--\SPR{} sensor
+reports the analyte refractive index $\na$ through the wavelength of a confinement-loss
+peak: as $\na$ increases, the resonance red-shifts, and the slope of that shift,
+the wavelength sensitivity $\mathrm{d}\lambda/\mathrm{d}\na$ (in \si{\nano\meter\per RIU}),
+is the figure of merit the designer seeks to maximise.
+
+\section{The design problem}
+A \PCF--\SPR{} sensor is specified by a handful of continuous geometric
+parameters---the lattice pitch $\Lambda$, the hole-to-pitch ratio $d/\Lambda$, the
+metal-film thickness, together with the operating analyte index and wavelength.
+These parameters interact strongly and non-linearly: the resonance position, depth
+and sensitivity emerge from the coupling between the guided core mode and a surface
+plasmon, which in turn depends on the full field distribution. Each candidate design
+is therefore evaluated by a full-vector finite-element (FEM) mode solve, typically in
+COMSOL Multiphysics, which is accurate but slow---minutes to tens of minutes per
+wavelength sweep. Exploring the design space by hand, or by exhaustive sweeps, is
+prohibitively expensive, and this cost is the practical obstacle to systematic
+optimisation and to inverse design, where one asks not ``what does this geometry do?''
+but ``what geometry achieves this target?''.
+
+\section{Machine learning as a surrogate}
+Machine learning offers a way out: a \emph{surrogate} model, trained on simulated
+examples, that predicts the optical response from the design parameters in
+milliseconds, and can then be embedded in an optimisation or inverse-design loop in
+place of the simulator. This thesis pursues that programme in three steps:
+\begin{enumerate}
+  \item generate a large dataset of \emph{real} FEM simulations over a controlled
+        design space (the empirical foundation, and the scarcest resource in the field);
+  \item train a surrogate that reproduces the confinement-loss spectrum from geometry
+        and analyte index; and
+  \item build an inverse designer that uses the surrogate in a feedback loop to propose
+        sensors meeting target specifications.
+\end{enumerate}
+
+\section{The data-scarcity gap}
+\label{sec:gap}
+The decisive obstacle to this programme is not the choice of model but the data.
+A systematic review conducted for this thesis (Chapter~\ref{ch:background}) screened
+the machine-learning \PCF--\SPR{} literature and retained 116 studies; of these, the
+large majority report no training-set size and \emph{none} release their data or a
+reproducible generation pipeline. The author's own prior work~\cite{hammoud2026svr}
+reached the same conclusion from the opposite direction: attempting to compensate for
+a small dataset with generative augmentation \emph{degraded} kernel-model accuracy,
+because synthetic samples inject non-physical noise---an ``augmentation paradox'' that
+makes the case for more \emph{real} data rather than more synthetic data. Where data is
+shared at all, it is small and tied to a single design: the one comparable public
+release~\cite{ukagwu2026zenodo} is a single-topology reproducibility package built around
+one COMSOL model file, with a kilobyte-scale results table rather than a training-scale
+corpus. The field, in short, repeatedly rebuilds small private datasets and cannot
+accumulate.
+
+\section{Aims and contributions}
+This thesis treats the dataset as a first-class research artifact and builds the full
+surrogate pipeline on top of it. Its contributions are:
+\begin{enumerate}
+  \item \textbf{A validated parametric model.} A hexagonal solid-core \PCF--\SPR{} model
+        with an external gold ring, with physically correct dispersive materials, certified
+        end-to-end against a published device (wavelength sensitivity reproduced to within a
+        few percent; Chapter~\ref{ch:validation}).
+  \item \textbf{A reproducible, self-healing data-generation pipeline.} An adaptive two-stage
+        wavelength sweep with crash-atomic per-geometry checkpoints, continuity-based
+        core-mode tracking across the \SPR{} anti-crossing, and automated quality control.
+        The pipeline stores the \emph{full} eigenmode spectrum with provenance---never
+        pre-reduced scalar labels---so that loss and sensitivity are derived, auditable
+        quantities (Chapter~\ref{ch:datagen}).
+  \item \textbf{A large dataset of real simulations} over a controlled, literature-grounded
+        design space, released openly (Chapter~\ref{ch:dataset}).
+  \item \textbf{A forward surrogate} that predicts the confinement-loss spectrum on unseen
+        geometries at an accuracy \todo{final numbers} competitive with or exceeding the best
+        comparable literature figure, together with a learning-curve and error analysis that
+        localises the remaining limitation to the sensitivity \emph{label} rather than the
+        sample count, and prescribes the fix (Chapter~\ref{ch:surrogate}).
+  \item \textbf{An inverse designer} that couples the surrogate to an optimisation loop to
+        propose sensors meeting target specifications \todo{Step 3; Chapter~\ref{ch:inverse}}.
+\end{enumerate}
+
+\section{Thesis structure}
+Chapter~\ref{ch:background} reviews \PCF--\SPR{} sensing and machine-learning surrogates and
+presents the systematic literature review that quantifies the data-scarcity gap.
+Chapter~\ref{ch:validation} develops and validates the parametric model and its physics.
+Chapter~\ref{ch:datagen} describes the data-generation methodology and pipeline.
+Chapter~\ref{ch:dataset} characterises the resulting dataset and its coverage.
+Chapter~\ref{ch:surrogate} develops and evaluates the forward surrogate.
+Chapter~\ref{ch:inverse} builds the inverse designer.
+Chapter~\ref{ch:discussion} discusses implications and limitations, and
+Chapter~\ref{ch:conclusions} concludes and outlines future work.

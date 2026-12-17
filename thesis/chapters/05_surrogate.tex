@@ -1,0 +1,30 @@
+\chapter{Forward Surrogate Modelling}
+\label{ch:surrogate}
+% STATUS: PARTIAL -- forward head numbers essentially final; sensitivity head in
+% flux (label-limited, fix deferred). Sources: analysis/surrogate/, runs/.
+
+\section{Problem formulation}
+% Spectrum head: (p,dr,tau,na,lambda) -> (neff_real, neff_imag, core_frac);
+% CL derived. Resonance head: (p,dr,tau,na) -> resonance wavelength; sensitivity
+% = slope over the sensing band. Why resonance is a separate direct-regression head.
+
+\section{Models and evaluation protocol}
+% Baseline (KNN), XGBoost, neural ensemble (Fourier-feature MLP). Grouped K-fold CV
+% by geometry + held-out unseen-geometry test (the honest protocol; random splits
+% leak). Metrics: per-target R2, physical CL R2, sensitivity R2, resonance MAE.
+
+\section{Forward results}
+% Neural ensemble on unseen geometries: neff_real R2 ~0.999, CL R2 ~0.991,
+% vs literature bar 0.961 \cite{plosone2025mlpcfspr}. Tiny CV variance (no overfit).
+% \todo{lock on the completed 1024 set}.
+
+\section{How much data is enough? A learning-curve analysis}
+% CL R2 saturates by ~400-500 geoms (per pitch band). Representativeness caveat:
+% measured on a ~99\% high-pitch prefix (frozen contiguous sampler) -> re-run on
+% the completed set.
+
+\section{The sensitivity bottleneck}
+% Sensitivity R2 plateaus ~0.72 and does NOT improve with geom count -> label-limited,
+% not count-limited: slope from <=4 na points, ~35\% of geoms sub-4 (off-window /
+% non-core). Fix: widen the red lambda bound (docs/sensitivity-label-lambda-window.md).
+% \todo{after the lambda-window re-sim}.

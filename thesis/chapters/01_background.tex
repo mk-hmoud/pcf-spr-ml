@@ -1,0 +1,27 @@
+\chapter{Background and Literature Review}
+\label{ch:background}
+% STATUS: READY to draft -- corpus (116 included studies) + docs/literature-review.md.
+
+\section{Photonic crystal fibre and surface plasmon resonance}
+% PCF guidance (index-guiding, air-hole lattice); SPR physics; the core-mode /
+% surface-plasmon coupling and the anti-crossing; confinement loss
+% CL = 8.686*(2*pi/lambda)*Im(neff) [dB/m]; sensitivity dlambda/dna.
+
+\section{PCF-SPR sensor topologies}
+% Solid-core hex, D-shaped, dual-core, multi-channel; internal vs external metal;
+% Au vs Ag; where our Tier-1 (hex solid-core + external gold) sits.
+
+\section{Machine learning surrogates in photonics}
+% Forward surrogates (regression on FEM output); inverse design; model families
+% (SVR, trees/GBM/XGBoost, neural nets); evaluation pitfalls (grouped vs random split).
+
+\section{A systematic review of ML for PCF-SPR}
+% The corpus: federated harvest + PRISMA screening -> 116 included studies.
+% Quantify: dataset sizes reported, FEM tools, targets, split protocols,
+% data-availability. The scarcity gap (Sec.~\ref{sec:gap}): 87% report no size,
+% none share data; augmentation paradox \cite{hammoud2026svr}; lone public
+% release \cite{ukagwu2026zenodo}.
+
+\section{Positioning of this thesis}
+% The gap this work fills: large, real, openly-released, full-eigenmode dataset +
+% reproducible pipeline + surrogate + inverse design on a validated model.

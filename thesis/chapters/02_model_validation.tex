@@ -1,0 +1,28 @@
+\chapter{Parametric Model and Physics Validation}
+\label{ch:validation}
+% STATUS: READY to draft -- docs/device-validation-li.md, dataset-design.md,
+% model/tier1*.py, analysis/validation/.
+
+\section{The Tier-1 parametric model}
+% Hex solid-core, N_RINGS=1 (6 holes), external gold ring at r_clad=1.4*p;
+% continuous axes p, dr, tau, na, lambda. Why external gold; the r_clad bounds.
+
+\section{Physics and materials}
+% ewfd mode analysis (study std1), eigensolver shift on silica index; complex
+% relative permittivity carrying metal loss; Drude-Lorentz gold, Sellmeier
+% (Malitson) silica, analyte = na^2; cylindrical analyte-filled PML -> full
+% confinement loss. The material-recipe correction (relpermeability/conductivity).
+
+\section{Core-mode tracking}
+% n_eff-continuity tracker: anchor on max core_frac, walk both lambda directions,
+% follow the smooth branch through the SPR anti-crossing; QC flags (continuity
+% residual, resonance edge flag, sensitivity monotonicity).
+
+\section{Materials validation}
+% vs Johnson \& Christy gold (<1% k error) + Malitson silica + Yasli loss formula.
+
+\section{Device-level validation}
+% vs Li et al.\ 2018 \cite{li2018micromachines} (hex solid-core + external gold):
+% wavelength sensitivity ~5670 nm/RIU vs paper 5500 (~3%); clean PML loss peaks;
+% monotonic red-shift; absolute lambda +20..80 nm (geometry underspecification).
+% Quantitative on sensitivity, semi-quantitative on absolute lambda.

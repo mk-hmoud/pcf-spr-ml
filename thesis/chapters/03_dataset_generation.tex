@@ -1,0 +1,243 @@
+\chapter{Dataset Generation Methodology}
+\label{ch:datagen}
+
+The empirical foundation of this thesis is a large dataset of \emph{real}
+finite-element simulations. As established in Chapter~\ref{ch:background}, the
+machine-learning \PCF--\SPR{} literature is bottlenecked not by modelling
+technique but by data: studies repeatedly build small, private, single-design
+corpora that neither accumulate nor reproduce. This chapter describes the
+methodology that produces the opposite---a systematically sampled, fully
+documented, continuity-tracked dataset of the complete eigenmode response over a
+controlled design space---and the pipeline engineering that makes such a
+multi-day simulation campaign feasible and reliable on shared hardware.
+
+The unit of work is one \emph{geometry}: a point in the continuous design space.
+For each geometry the pipeline performs a single COMSOL build and mesh, then runs
+a cheap in-solver sweep over analyte index and wavelength (Section~\ref{sec:sweep}),
+stores every eigenmode found with its provenance (Section~\ref{sec:schema}), and
+selects the physically meaningful core-guided branch offline. Confinement loss and
+sensitivity are then \emph{derived} from the stored fields rather than recorded as
+primitive targets.
+
+\section{Design space and sampling}
+\label{sec:sampling}
+
+The Tier-1 model (Chapter~\ref{ch:validation}) exposes three continuous geometric
+axes---the lattice pitch $\Lambda$, the hole-to-pitch ratio $d/\Lambda$, and the
+gold-film thickness $\tau$---swept against the analyte index $\na$ and the
+wavelength $\lambda$. The geometric ranges, grounded in the device literature
+(Chapter~\ref{ch:background}), are given in Table~\ref{tab:ranges}.
+
+\begin{table}[h]
+\centering
+\caption{Tier-1 continuous design space.}
+\label{tab:ranges}
+\begin{tabular}{llc}
+\toprule
+Parameter & Symbol & Range \\
+\midrule
+Lattice pitch & $\Lambda$ & \SIrange{1.8}{2.6}{\micro\meter} \\
+Hole-to-pitch ratio & $d/\Lambda$ & $0.40$--$0.75$ \\
+Gold-film thickness & $\tau$ & \SIrange{30}{60}{\nano\meter} \\
+Analyte index & $\na$ & $\{1.33,\,1.3475,\,1.365,\,1.3825,\,1.40\}$ \\
+Wavelength & $\lambda$ & \SIrange{0.5}{2.2}{\micro\meter} (swept) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The analyte index is sampled on a fixed five-point grid of spacing $0.0175$. The
+top point, $\na = 1.40$, is retained for training but excluded from sensitivity
+analysis: the Tier-1 surface-plasmon resonance decouples near $\na = 1.40$, the
+loss peak collapsing in place rather than red-shifting out of the band, so the
+sensing band is capped at $\na \le 1.3825$.
+
+\paragraph{Yield-weighted stratified sampling.}
+The three geometric axes are sampled with a scrambled Sobol sequence
+(seed~$42$) for low-discrepancy coverage. Because the productive sub-region of the
+box is not uniform---high pitch yields clean, trustworthy resonances far more often
+than the low-pitch corner---the pitch axis is divided into three strata and sampled
+with the yield-adjusted weights of Table~\ref{tab:strata}. The weighting
+concentrates simulation effort where usable sensing resonances are dense, while
+still covering the transition band and retaining the low-pitch ``explore'' corner,
+which holds the high-sensitivity boundary and the physically real
+negative-sensitivity (blue-shifting) regime.
+
+\begin{table}[h]
+\centering
+\caption{Pitch strata and sampling weights.}
+\label{tab:strata}
+\begin{tabular}{lcc}
+\toprule
+Stratum & Pitch range (\si{\micro\meter}) & Weight \\
+\midrule
+Core & $2.2$--$2.6$ & $0.60$ \\
+Transition & $2.0$--$2.2$ & $0.25$ \\
+Explore & $1.8$--$2.0$ & $0.15$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Representative prefixes.}
+A subtlety of stratified sampling matters for any analysis performed on a
+\emph{partial} run. If the strata are emitted in contiguous blocks
+(core, then transition, then explore), any prefix of the dataset is biased toward
+the first stratum, and intermediate results computed before the run completes are
+unrepresentative of the full design space. The sampler therefore supports an
+\emph{interleaved} emission order: each stratum's points are assigned a fractional
+within-stratum rank and the global list is sorted by that rank, so that any prefix
+preserves the $0.60$/$0.25$/$0.15$ proportions. The weighting and the point set are
+identical to the contiguous scheme; only the order differs. This property is used
+in Chapter~\ref{ch:surrogate} when interpreting learning curves on an in-progress
+run.
+
+\section{Adaptive two-stage wavelength sweep}
+\label{sec:sweep}
+
+For each (geometry, $\na$) pair the confinement-loss spectrum has a single sharp
+plasmonic peak whose position varies by hundreds of nanometres across the design
+space. A fixed, dense wavelength grid would waste most of its points far from the
+peak; a sparse grid would miss it. The pipeline instead locates the peak with a
+coarse \emph{scout} stage and resolves it with a fine \emph{zoom} stage.
+
+\paragraph{Scout stage.}
+A coarse sweep of $n_{\text{scout}} = 12$ points spans the wide window
+$[\SI{1.10}{\micro\meter}, \SI{2.20}{\micro\meter}]$, clamped to the model's
+validity contract $[\SI{0.5}{\micro\meter}, \SI{2.2}{\micro\meter}]$. The peak
+picker then classifies the window:
+\begin{itemize}
+  \item a prominent interior peak is \textbf{accepted} and passed to the zoom stage;
+  \item a peak at a window edge triggers a \textbf{retry}: the window shifts by
+        $0.30$ toward that edge and the scout repeats, up to two retries;
+  \item an edge peak with no contract room left is marked \textsc{out\_of\_range};
+  \item no prominent peak is marked \textsc{non\_sensing} (re-scouting the same
+        window cannot help).
+\end{itemize}
+
+\paragraph{Zoom stage.}
+Around an accepted peak a fine sweep of $n_{\text{zoom}} = 51$ points spans a
+half-width of $\SI{0.25}{\micro\meter}$ (again contract-clamped), yielding a
+$\sim\!\SI{10}{\nano\meter}$ wavelength resolution on the resonance. The zoom
+spectrum is the stored training spectrum for that (geometry, $\na$).
+
+\paragraph{Confinement loss.}
+The confinement loss is derived from the imaginary part of the effective index,
+\begin{equation}
+\CL = 8.686 \cdot \frac{2\pi}{\lambda}\, \mathrm{Im}(\neff) \quad [\si{\decibel\per\meter}],
+\label{eq:cl}
+\end{equation}
+equivalent to the $40\pi/(\ln 10 \cdot \lambda)\,\mathrm{Im}(\neff)\cdot 10^{4}$
+\si{\decibel\per\centi\meter} form common in the literature. With the cylindrical
+analyte-filled perfectly-matched layer of the Tier-1 model,
+Equation~\eqref{eq:cl} captures the full radiative-plus-plasmonic loss, not the
+plasmonic absorption alone.
+
+\section{Mode selection and validity gating}
+\label{sec:gating}
+
+A COMSOL mode solve returns several eigenmodes per wavelength; only the
+core-guided branch is a usable sensing signal, and that branch exchanges identity
+with the surface plasmon across the resonance anti-crossing. The core-mode tracker
+(Chapter~\ref{ch:validation}) selects the branch offline by $\neff$-continuity,
+using the core power fraction
+\begin{equation}
+\text{core\_frac} =
+\frac{\displaystyle\int P_{z}\,\big[\,x^{2}+y^{2} < (0.6\,\Lambda)^{2}\,\big]\,\mathrm{d}A}
+     {\displaystyle\int P_{z}\,\mathrm{d}A}
+\label{eq:corefrac}
+\end{equation}
+as a validity signal and tie-breaker. Each resolved resonance then passes two gates:
+\begin{itemize}
+  \item a \textbf{core gate}: the zoom branch is rejected as \textsc{non\_core} if
+        its seed core fraction falls below threshold or its continuity residual
+        exceeds tolerance---a cladding or radiative feature, not a sensing resonance;
+  \item a \textbf{cross-$\na$ family gate}: a resolved peak whose loss has collapsed
+        to a small fraction of the geometry's brightest resonance across its $\na$
+        family is re-labelled \textsc{weak\_resonance} (the \SPR{} peak has left the
+        band and the picker returned a residual feature).
+\end{itemize}
+
+Every (geometry, $\na$) outcome carries one of the status labels in
+Table~\ref{tab:status}, with a human-readable reason, so that the dataset is fully
+auditable and the coverage boundaries are explicit rather than silent.
+
+\begin{table}[h]
+\centering
+\caption{Per-$(\text{geometry},\na)$ outcome taxonomy.}
+\label{tab:status}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Status & Meaning \\
+\midrule
+\texttt{resolved} & core-mode resonance located and kept as a training spectrum \\
+\texttt{out\_of\_range} & peak lies beyond the wavelength contract (recoverable with a wider window) \\
+\texttt{non\_sensing} & no prominent peak in the window \\
+\texttt{non\_core} & located branch is cladding/radiative, not the core mode \\
+\texttt{weak\_resonance} & peak collapsed relative to the geometry's $\na$ family (out of band) \\
+\texttt{no\_data} & solver returned no eigenmodes (transient engine failure) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{What is stored}
+\label{sec:schema}
+
+The dataset stores one row per (geometry, $\na$, $\lambda$, eigenmode): the
+geometry group and its axes $(\Lambda, d/\Lambda, \tau)$, the analyte index, the
+swept wavelength, the mode index, a flag marking the continuity-selected branch,
+the complex effective index $(\mathrm{Re}\,\neff, \mathrm{Im}\,\neff)$, the core
+fraction of Equation~\eqref{eq:corefrac}, and per-job provenance. Crucially,
+\emph{all} eigenmodes are retained, not only the selected one, and confinement loss
+and sensitivity are never stored as primitive labels: they are derived post hoc
+from $\neff$ via Equation~\eqref{eq:cl}. Storing raw fields rather than reduced
+scalars keeps the dataset auditable and lets later work re-derive labels under a
+different mode-selection or quality criterion without re-simulating.
+
+\section{Pipeline engineering and reliability}
+\label{sec:pipeline}
+
+A run of this size takes days of continuous COMSOL solving, during which the
+simulation engine, the host, and competing workloads all fail intermittently. The
+pipeline is built to survive these failures without losing work or corrupting the
+dataset.
+
+\paragraph{Sharded parallelism.}
+The geometries are partitioned across independent shard processes by a round-robin
+index rule, each shard driving its own COMSOL engine on a fixed core budget. Shards
+write to separate directories and are merged by geometry-group name, so partial and
+duplicate work is reconciled deterministically.
+
+\paragraph{Crash-atomic checkpointing and resume.}
+Each geometry's results are written atomically on completion. A run resumes by
+geometry \emph{name}, not index, skipping any geometry already on disk; this makes
+resume robust to reordering and to the interleaved sampler of
+Section~\ref{sec:sampling}.
+
+\paragraph{Self-healing.}
+Three mechanisms keep an unattended run alive. A \emph{circuit breaker} aborts a
+shard cleanly after a run of empty solver batches---the signature of a dead engine,
+distinguished from genuinely degenerate geometries---rather than recording hundreds
+of bogus completions. A \emph{watchdog} periodically re-runs an idempotent launcher
+that relaunches dead or stale-lock shards from their checkpoints. An
+\emph{auto-recycler} restarts any shard whose COMSOL JVM has bloated past a memory
+cap, reclaiming memory that an in-process solver cannot release.
+
+\paragraph{Survival across logout and reboot.}
+Because the host is a shared machine, the run must outlive the operator's session
+and the frequent reboots of a shared box. User-level service lingering keeps the
+worker manager alive across logout, and a systemd user service restarts the whole
+watchdog automatically on boot and within seconds of an unexpected crash, so a
+power cycle self-heals without manual intervention.
+
+\section{Reproducibility and open release}
+\label{sec:repro}
+
+The sampler is fully deterministic in its seed, and a run manifest records the
+sampling scheme, seed, grid, and sweep parameters; resume and merge are gated on
+manifest compatibility so that incompatible configurations cannot be mixed into one
+corpus. The same determinism allows a campaign to be split across several machines
+by assigning disjoint index partitions under an identical configuration and merging
+the results. The dataset and the generation pipeline are released openly
+(Chapter~\ref{ch:dataset})---the durable artifacts being the derived-quantity CSVs
+and the builder code, since the COMSOL model file itself is version-locked---a
+deliberate contribution to a field that, as Chapter~\ref{ch:background} documents,
+seldom shares either.

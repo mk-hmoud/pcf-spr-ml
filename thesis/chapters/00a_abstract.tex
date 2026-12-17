@@ -1,0 +1,29 @@
+% ABSTRACT -- draft; final performance numbers locked once the 1024-geometry
+% run and Steps 2-3 complete.
+Photonic-crystal-fibre surface-plasmon-resonance (\PCF--\SPR) sensors offer
+label-free, highly sensitive refractive-index detection, but their design space
+is large and each candidate is expensive to evaluate by finite-element
+simulation. Machine-learning surrogates promise to replace the simulator in the
+design loop, yet progress in the field is bottlenecked by a scarcity of large,
+reliable, openly documented training data: most studies generate a few hundred
+to a few thousand private samples and release neither the data nor a reproducible
+generation pipeline.
+
+This thesis addresses that bottleneck end to end. First, it builds and validates
+a parametric finite-element model of a hexagonal solid-core \PCF--\SPR{} sensor
+with an external gold ring, certified against a published device. Second, it
+develops a self-healing, crash-atomic data-generation pipeline that produces a
+large dataset of \emph{real} simulations over a controlled design space, storing
+the full eigenmode spectrum with continuity-tracked mode labelling and automated
+quality control rather than pre-reduced scalar targets. Third, it trains a
+surrogate model that predicts the confinement-loss spectrum from geometry and
+analyte index, and \todo{Step 3} an inverse designer that uses the surrogate in a
+feedback loop to propose sensors meeting target specifications.
+
+On unseen geometries the forward surrogate predicts confinement loss with
+$R^2 \approx \todo{final}$, \todo{exceeding/meeting} the best comparable figure
+reported in the literature, while a systematic learning-curve and error analysis
+identifies the resonance-sensitivity label---not sample count---as the governing
+limitation and prescribes the sweep-design change that lifts it. The resulting
+dataset, model and pipeline are released openly, a rare artifact in a field that
+seldom shares data.
