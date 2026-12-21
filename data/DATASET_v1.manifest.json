@@ -1,0 +1,52 @@
+{
+  "dataset_version": "v1-tier1-1024",
+  "frozen_utc": "2026-12-21T08:28:24Z",
+  "content_sha256": "47697748a58b47499918af840bf824ec6f6d3bfee01ef763d9a24cd761805003",
+  "code_git_commit": "35438bedc5de10e3f469e9a69789e238bdbf3c63",
+  "code_git_dirty_at_freeze": true,
+  "comsol_version": "6.4",
+  "model": "Tier-1 hex solid-core PCF-SPR, external gold ring (model/tier1.py)",
+  "n_geometries": 1024,
+  "n_results_files": 1024,
+  "n_spectra_files": 1003,
+  "n_result_rows": 5120,
+  "n_spectra_rows": 1659744,
+  "total_bytes": 232964831,
+  "resolved_geometries": 1003,
+  "status_counts_over_geom_na": {
+    "resolved": 3910,
+    "non_core": 549,
+    "weak_resonance": 158,
+    "out_of_range": 159,
+    "non_sensing": 255,
+    "no_data": 89
+  },
+  "na_values": [
+    1.33,
+    1.3475,
+    1.365,
+    1.3825,
+    1.4
+  ],
+  "pitch_strata_geom_counts": {
+    "core[2.2-2.6]": 615,
+    "explore[1.8-2.0]": 154,
+    "transition[2.0-2.2]": 255
+  },
+  "param_ranges": {
+    "p_um": [
+      1.801,
+      2.6
+    ],
+    "dr": [
+      0.4,
+      0.75
+    ],
+    "tau_nm": [
+      30.0,
+      60.0
+    ]
+  },
+  "fingerprint_files": "SHA256SUMS (per-file sha256, sorted by path)",
+  "verify_cmd": "cd data/scout_prod && sha256sum -c SHA256SUMS"
+}
