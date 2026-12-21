@@ -42,7 +42,16 @@ with ~3× MAE and 48% blue-shift (negative S) — a real, under-sampled physics 
 not a bug. The inverse designer targets high sensitivity, which lives in core/transition.
 **Alternatives / rejected.** (a) Drop low pitch — rejected, loses physics coverage;
 (b) one monotone sensitivity head — rejected, mixes red/blue-shift regimes.
-**Evidence.** memory `spr-smallpitch-blueshift`; retest `analysis/out/surrogate_retest_20261220/`.
+**Confirmed 2026-12-21 (dataset v1, 1024 geoms).** The "finish the run first"
+prediction held: with explore grown 65→102 (≥3-n_a) geoms, its sensitivity R²
+rose **0.66→0.86** (MAE 1554→1061, res MAE 45.6→36.1 nm) — from the *worst*
+stratum to the *best*. Overall CV sensitivity R² 0.763→**0.826**. So the weakness
+was **under-sampling, not intrinsic physics**; the residual *absolute* error in
+explore (MAE 1061) reflects its genuinely wide/bimodal true-S (46% blue-shift),
+which the λ-window de-censoring + regime-aware steps target next — not the R².
+**Evidence.** memory `spr-smallpitch-blueshift`; prior retest
+`analysis/out/surrogate_retest_20261220/`; v1 retest + breakdown
+`analysis/out/surrogate_v1_1024/` (`metrics.json`, `stratum_sensitivity.md`).
 
 ### [D-022] 2026-12-16 — Datagen survives logout/crash/reboot via systemd user service + linger · active
 **Decision.** Run datagen under a systemd **user** unit with lingering enabled, on

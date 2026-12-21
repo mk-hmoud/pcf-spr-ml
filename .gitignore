@@ -23,5 +23,6 @@ data/external/
 /data/*.out
 # Surrogate training artifacts (models/metrics, regenerable)
 /runs/
+/analysis/out/
 # JVM crash dumps
 hs_err_pid*.log
